@@ -6,6 +6,17 @@ All notable changes to Entask are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.9] - 2026-12-11
+
+### Security
+
+- Updated the .NET 10 Microsoft packages to 10.0.16, fixing a moderate-severity advisory in ASP.NET Core Identity (`Microsoft.AspNetCore.Identity.EntityFrameworkCore`, `Microsoft.Extensions.Identity.Core`) and a high-severity advisory in `Microsoft.Bcl.Cryptography`. The latter was pinned to 10.0.2 through the JWT bearer handler's IdentityModel dependency, so it is now referenced directly at the patched version.
+- Updated `Microsoft.EntityFrameworkCore.Design`, `Microsoft.AspNetCore.Authentication.JwtBearer`, and `Microsoft.AspNetCore.Mvc.Testing` to 10.0.16 to keep the package graph on one patch level.
+
+### Notes
+
+- No database migrations or configuration changes.
+
 ## [1.0.8] - 2026-12-11
 
 ### Security
@@ -142,6 +153,7 @@ version 3.0 only (AGPL-3.0-only).
 - One-click self-hosting with Docker Compose; Fly.io deployment files included
 - AGPL section 13 source offer on the login page and in the user menu
 
+[1.0.9]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.9
 [1.0.8]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.8
 [1.0.7]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.7
 [1.0.6]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.6

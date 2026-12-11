@@ -6,6 +6,17 @@ Entask 所有值得注意的變更都記錄在本檔。
 格式以 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 為基礎，
 且本專案遵循[語意化版本](https://semver.org/spec/v2.0.0.html)。
 
+## [1.0.9] - 2026-12-11
+
+### 安全性
+
+- 將 .NET 10 的 Microsoft 套件升到 10.0.16，修正 ASP.NET Core Identity（`Microsoft.AspNetCore.Identity.EntityFrameworkCore`、`Microsoft.Extensions.Identity.Core`）的 medium 等級公告，以及 `Microsoft.Bcl.Cryptography` 的 high 等級公告。後者原本經由 JWT bearer 的 IdentityModel 依賴被固定在 10.0.2，現在直接引用修補版。
+- 一併將 `Microsoft.EntityFrameworkCore.Design`、`Microsoft.AspNetCore.Authentication.JwtBearer`、`Microsoft.AspNetCore.Mvc.Testing` 升到 10.0.16，讓套件圖停在同一修補層級。
+
+### 備註
+
+- 沒有資料庫 migration 或設定變更。
+
 ## [1.0.8] - 2026-12-11
 
 ### 安全性
@@ -129,6 +140,7 @@ Entask 所有值得注意的變更都記錄在本檔。
 - 以 Docker Compose 一鍵自架；附 Fly.io 部署檔
 - 登入頁與使用者選單中的 AGPL 第 13 條原始碼提供連結
 
+[1.0.9]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.9
 [1.0.8]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.8
 [1.0.7]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.7
 [1.0.6]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.6
