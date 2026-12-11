@@ -6,6 +6,19 @@ Entask 所有值得注意的變更都記錄在本檔。
 格式以 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 為基礎，
 且本專案遵循[語意化版本](https://semver.org/spec/v2.0.0.html)。
 
+## [1.0.8] - 2026-12-11
+
+### 安全性
+
+- 將 `react-router-dom` 升到 7.18.7，修正 `matchPath`／`matchRoutes` 的 high 等級 ReDoS、`redirect()` 的開放轉址、Origin 驗證的跨 scheme CSRF 繞過，以及 meta refresh 屬性的 XSS。
+- 將 `ws` 升到 7.5.15，修正 high 等級的記憶體耗盡 DoS。該套件只由 SignalR 用戶端在 Node.js 環境使用；瀏覽器端走原生 WebSocket。
+- 更新 `i18next-parser` 建置檢查使用的 dev-only 間接依賴 `glob`（14.0.9）與 `minimatch`（11.0.12）。
+- 其餘 dev-only 的 `i18next` 公告（`i18next-parser` 下的巢狀 copy，父層支援範圍內沒有修正版）不影響正式執行環境。
+
+### 備註
+
+- 沒有資料庫 migration 或設定變更。
+
 ## [1.0.7] - 2026-11-09
 
 ### 安全性
@@ -116,6 +129,7 @@ Entask 所有值得注意的變更都記錄在本檔。
 - 以 Docker Compose 一鍵自架；附 Fly.io 部署檔
 - 登入頁與使用者選單中的 AGPL 第 13 條原始碼提供連結
 
+[1.0.8]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.8
 [1.0.7]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.7
 [1.0.6]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.6
 [1.0.5]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.5

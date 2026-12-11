@@ -6,6 +6,19 @@ All notable changes to Entask are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.8] - 2026-12-11
+
+### Security
+
+- Updated `react-router-dom` to 7.18.7, fixing a high-severity ReDoS in `matchPath`/`matchRoutes`, an open redirect in `redirect()`, a cross-scheme CSRF bypass in Origin validation, and an XSS issue in meta refresh attributes.
+- Updated `ws` to 7.5.15, fixing a high-severity memory-exhaustion DoS. The package is only used by the SignalR client in Node.js environments; browser clients use the native WebSocket API.
+- Updated the development-only `glob` (14.0.9) and `minimatch` (11.0.12) transitive dependencies used by the `i18next-parser` build check.
+- The remaining development-only `i18next` advisory (a nested copy under `i18next-parser` with no patched version inside the parent's supported range) does not affect the production runtime.
+
+### Notes
+
+- No database migrations or configuration changes.
+
 ## [1.0.7] - 2026-11-09
 
 ### Security
@@ -129,6 +142,7 @@ version 3.0 only (AGPL-3.0-only).
 - One-click self-hosting with Docker Compose; Fly.io deployment files included
 - AGPL section 13 source offer on the login page and in the user menu
 
+[1.0.8]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.8
 [1.0.7]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.7
 [1.0.6]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.6
 [1.0.5]: https://github.com/ZebroDev/Entask/releases/tag/v1.0.5
