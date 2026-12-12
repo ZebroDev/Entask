@@ -59,7 +59,10 @@ public static class AuthEndpoints
 
             var (access, refresh) = await tokens.IssueTokensAsync(user, ctx.Connection.RemoteIpAddress?.ToString(), isAdmin);
             return Results.Ok(new AuthResponse(access, refresh, user.Id, user.UserName!, user.DisplayName, isAdmin, user.AvatarUrl));
-        }).AllowAnonymous();
+        })
+        // 匿名端點的 per-IP 限流（H1，2026-12-12）：login 是憑證填充的入口，而且失敗 5 次
+        // 才鎖**單一帳號**——跨帳號的嘗試要靠這一層。分區鍵與形狀見 `AuthRateLimitPolicy`。
+        .AllowAnonymous().RequireRateLimiting(AuthRateLimitPolicy.LoginName);
 
         group.MapPost("/refresh", async (RefreshRequest req, JwtTokenService tokens, HttpContext ctx) =>
         {
@@ -68,7 +71,10 @@ public static class AuthEndpoints
             var result = await tokens.RefreshAsync(req.RefreshToken, ctx.Connection.RemoteIpAddress?.ToString());
             return result is null ? ApiResults.Unauthorized(ErrorCodes.AuthSessionInvalid) : Results.Ok(
                 new AuthResponse(result.Value.AccessToken, result.Value.RefreshToken, Guid.Empty, "", "", false, null));
-        }).AllowAnonymous();
+        })
+        // refresh 與 login **分開一個桶**（理由見 `AuthRateLimitOptions` 的摘要）：正常 client
+        // 的換發不該被 login 的暴力嘗試鎖掉，反之亦然。
+        .AllowAnonymous().RequireRateLimiting(AuthRateLimitPolicy.RefreshName);
 
         // 不要求 Authorization：access token 可能已過期，撤銷僅憑 refresh token 本身
         // （token 值即為秘密，符合 OAuth 撤銷端點慣例）

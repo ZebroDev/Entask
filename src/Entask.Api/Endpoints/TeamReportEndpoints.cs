@@ -384,6 +384,11 @@ public static partial class TeamReportEndpoints
             var currentUserId = BoardEndpoints.CurrentUserId(principal);
             // 管理員身分是自訂 claim（entask:admin），JWT 不發 Identity Role——IsInRole("Admin") 恆 false
             var isAdmin = principal.FindFirstValue(Entask.Identity.AdminClaim.Type) == Entask.Identity.AdminClaim.Value;
+
+            // 本人與 admin 看全庫；主管視角只限「自己管理、且目標也在其中」的團隊專案。
+            // 少了 `scopedTeamIds` 這個述詞，A 團隊主管會看到目標在 B 團隊的卡片聚合
+            // （M1，2026-12-12；`docs/history/2026-12-12-entask-security-review-followups.md`）。
+            List<Guid>? scopedTeamIds = null;
             if (currentUserId != userId && !isAdmin)
             {
                 var callerTeams = await db.TeamMembers
@@ -392,13 +397,24 @@ public static partial class TeamReportEndpoints
                                                                  rp.Permission.Code == PermissionCodes.TeamRoleManage))
                     .Select(m => m.TeamId)
                     .ToListAsync();
-                var isSharedManager = callerTeams.Any() && await db.TeamMembers.AnyAsync(m => callerTeams.Contains(m.TeamId) && m.UserId == userId);
-                if (!isSharedManager)
+                var sharedTeamIds = new List<Guid>();
+                if (callerTeams.Count > 0)
+                {
+                    sharedTeamIds = await db.TeamMembers
+                        .Where(m => callerTeams.Contains(m.TeamId) && m.UserId == userId)
+                        .Select(m => m.TeamId)
+                        .Distinct()
+                        .ToListAsync();
+                }
+                if (sharedTeamIds.Count == 0)
                     return Results.Json(new { code = ErrorCodes.TeamNotMember, message = "你不是這個團隊的成員，無法檢視績效報表" },
                         statusCode: StatusCodes.Status403Forbidden);
+                scopedTeamIds = sharedTeamIds;
             }
 
             var cardsQuery = db.Cards.Where(c => (c.Members.Any(m => m.UserId == userId) || (!c.Members.Any() && c.CreatedById == userId)) && !c.IsArchived);
+            if (scopedTeamIds is { } teamIds)
+                cardsQuery = cardsQuery.Where(c => teamIds.Contains(c.List.Board.Project.TeamId));
             if (year.HasValue)
             {
                 cardsQuery = cardsQuery.Where(c => c.CreatedAt.Year == year.Value);

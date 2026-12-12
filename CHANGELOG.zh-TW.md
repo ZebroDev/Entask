@@ -6,6 +6,18 @@ Entask 所有值得注意的變更都記錄在本檔。
 格式以 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 為基礎，
 且本專案遵循[語意化版本](https://semver.org/spec/v2.0.0.html)。
 
+## [1.0.10] - 2026-12-12
+
+### 安全性
+
+- 收斂 `GET /api/users/{userId}/performance`：主管現在只看得到「呼叫者所管理團隊」的卡片。先前只要有一個共同管理團隊，就會聚合目標在所有團隊的卡片，包含呼叫者未管理的團隊。本人與管理員的視角不變。
+- 為 `POST /api/auth/login` 與 `POST /api/auth/refresh` 加上 per-IP 限流。預設每個 IP 每分鐘 120 次 login、600 次 refresh（穩態；第一分鐘上限分別為 240／1200）。被拒絕的請求回 `429` 並帶 `Retry-After`。前端在 refresh 被限流時保留 session，登入頁顯示限流訊息。預設值按「公司共用出口 IP」的規模設計；出口更大的部署可用 `AuthRateLimit__LoginPermitLimit`／`AuthRateLimit__RefreshPermitLimit` 調整。per-account lockout（連續 5 次失敗鎖 15 分鐘）仍是猜密碼的主要防線。
+
+### 備註
+
+- CI 在後端與前端 job 掃描 NuGet 與 npm 執行期依賴的已知漏洞。
+- 沒有資料庫 migration。若 Entask 跑在反向代理後面，請設定 `ForwardedHeaders`，login／refresh 限流才會按客戶端 IP 計算；未設定時所有客戶端會共用代理的桶。隨附的 `fly.toml` 已讀取 `Fly-Client-Ip`。
+
 ## [1.0.9] - 2026-12-11
 
 ### 安全性

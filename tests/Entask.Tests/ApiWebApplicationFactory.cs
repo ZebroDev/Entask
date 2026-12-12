@@ -109,6 +109,12 @@ public class ApiWebApplicationFactory : WebApplicationFactory<Program>
                 ["Seed:AdminUsername"] = "admin-test",
                 ["Seed:AdminPassword"] = "TestPass123!",
                 ["Jwt:Secret"] = "test-only-secret-0123456789abcdef0123456789abcdef",
+                // 匿名認證端點的 per-IP 限流（2026-12-12）：整份套件有大量 login，而
+                // 沒設 `RemoteIpAddressOverride` 的 host 全部落在同一個 "unknown" 桶。
+                // 生產預設（20／30）會讓與限流無關的測試隨機撞 429；**要驗限流的類別**
+                // 用 `ConfigOverrides` 壓低名額（那個字典在下面、這份設定之後套用）。
+                ["AuthRateLimit:LoginPermitLimit"] = "1000",
+                ["AuthRateLimit:RefreshPermitLimit"] = "1000",
             };
             if (RateLimitPermitLimit is int permitLimit)
                 settings["RateLimit:PermitLimit"] = permitLimit.ToString();

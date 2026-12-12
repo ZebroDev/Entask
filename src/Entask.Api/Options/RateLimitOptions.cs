@@ -1,3 +1,5 @@
+using System.Threading.RateLimiting;
+
 namespace Entask.Api.Options;
 
 /// <summary>
@@ -57,4 +59,22 @@ public class RateLimitOptions
     /// <summary>補充週期的長度（見 <see cref="TokensPerPeriod"/>）。</summary>
     public TimeSpan ReplenishmentPeriod =>
         TimeSpan.FromSeconds((double)WindowSeconds / EffectiveSegments);
+
+    /// <summary>
+    /// 這個設定對應的 token bucket 選項。**列舉面與匿名認證兩條政策共用這個形狀**，
+    /// 避免兩份初始化器各自漂移（這是安全相關的形狀，漂移不會有紅燈）。
+    ///
+    /// **`QueueLimit = 0` 是刻意的**：排隊會把請求扣在閘門前直到有名額，呼叫端看到的是一個
+    /// 「很慢但成功」的請求——前端 debounce 的意義同時消失，而且呼叫端無從得知自己被限流。
+    /// 要退讓就當場說（429 ＋ `Retry-After`）。演算法選 token bucket 而不是滑動窗的理由
+    /// 見 <see cref="RateLimitPolicy.CreateLimiter"/> 的摘要：只有前者的失敗租約帶
+    /// `MetadataName.RetryAfter`。
+    /// </summary>
+    public TokenBucketRateLimiterOptions ToTokenBucketOptions() => new()
+    {
+        TokenLimit = PermitLimit,
+        TokensPerPeriod = TokensPerPeriod,
+        ReplenishmentPeriod = ReplenishmentPeriod,
+        QueueLimit = 0,
+    };
 }

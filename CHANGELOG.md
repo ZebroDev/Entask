@@ -6,6 +6,18 @@ All notable changes to Entask are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.10] - 2026-12-12
+
+### Security
+
+- Restricted `GET /api/users/{userId}/performance` to cards from teams the caller manages. A manager could previously see the target user's cards from every team, including teams they did not manage. Self and administrator views are unchanged.
+- Added per-IP rate limiting to `POST /api/auth/login` and `POST /api/auth/refresh`. The default buckets are 120 login requests and 600 refresh requests per minute per IP (steady state; the first minute can burst to 240 and 1200). Rejected requests return `429` with a `Retry-After` header. The web client keeps the session when a refresh is rate limited and shows a rate-limit message on the login page. The defaults are sized for a shared office egress IP; deployments with larger shared IPs can tune `AuthRateLimit__LoginPermitLimit` and `AuthRateLimit__RefreshPermitLimit`. Per-account lockout (five failed attempts, 15 minutes) remains the password-guessing guard.
+
+### Notes
+
+- CI now scans NuGet and npm runtime dependencies for known vulnerabilities on every backend and frontend job.
+- No database migrations. If Entask runs behind a reverse proxy, configure `ForwardedHeaders` so login and refresh limits apply per client IP; without it, all clients share the proxy's bucket. The bundled `fly.toml` already reads `Fly-Client-Ip`.
+
 ## [1.0.9] - 2026-12-11
 
 ### Security

@@ -1,4 +1,5 @@
 ﻿import { useState } from "react";
+import { isAxiosError } from "axios";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useAuth } from "@/stores/auth";
@@ -11,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import { SOURCE_URL } from "@/lib/source-offer";
 
 export function LoginPage() {
-  const { t } = useTranslation(["common", "auth"]);
+  const { t } = useTranslation(["common", "auth", "error"]);
   const login = useAuth((s) => s.login);
   const navigate = useNavigate();
   const location = useLocation();
@@ -27,8 +28,14 @@ export function LoginPage() {
       const fromLoc = (location.state as any)?.from;
       const target = fromLoc ? `${fromLoc.pathname || ""}${fromLoc.search || ""}` : "/projects";
       navigate(target || "/projects", { replace: true });
-    } catch {
-      toast.error(t("auth:error.login"));
+    } catch (e) {
+      // H1（2026-12-12）：429 是限流、不是帳密錯誤。登入頁仍是「不分帳號存在與否」
+      // 的刻意例外（見 docs/invariants/02），但「太頻繁」不洩漏帳號狀態，應該說實話。
+      toast.error(
+        isAxiosError(e) && e.response?.status === 429
+          ? t("error:request.tooManyRequests")
+          : t("auth:error.login")
+      );
     } finally {
       setLoading(false);
     }

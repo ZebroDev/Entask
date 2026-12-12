@@ -246,6 +246,21 @@ builder.Services.AddRateLimiter(options =>
 
     options.AddPolicy(RateLimitPolicy.Name,
         context => RateLimitPolicy.CreateLimiter(context, rateLimit));
+
+    // 匿名認證端點的 per-IP 限流（H1，2026-12-12）。**同一個「在回呼裡讀設定」的理由**
+    // （上一則實測）：`WebApplicationFactory` 的來源在 `Build()` 之前還不完整。
+    // `AuthRateLimitOptions` 與 `RateLimitOptions` 一樣刻意不註冊進 DI——沒有消費者。
+    // 兩個政策**各自**持有一份限流參數（分開的桶，理由見 `AuthRateLimitOptions` 的摘要）。
+    // `Normalized()` 把非正的值換成預設、把 PartitionCount 夾在記憶體上界內。
+    var authRateLimit = new AuthRateLimitOptions();
+    builder.Configuration.GetSection(AuthRateLimitOptions.Section).Bind(authRateLimit);
+    authRateLimit = authRateLimit.Normalized();
+    var authLoginLimits = authRateLimit.LoginLimits();
+    var authRefreshLimits = authRateLimit.RefreshLimits();
+    options.AddPolicy(AuthRateLimitPolicy.LoginName,
+        context => AuthRateLimitPolicy.CreateLimiter(context, authLoginLimits, authRateLimit.PartitionCount));
+    options.AddPolicy(AuthRateLimitPolicy.RefreshName,
+        context => AuthRateLimitPolicy.CreateLimiter(context, authRefreshLimits, authRateLimit.PartitionCount));
 });
 
 // 轉送標頭（2026-10-12）：綁定在延後執行的回呼裡（`builder.Configuration` 在 `Build()`
@@ -293,6 +308,21 @@ app.UseForwardedHeaders();
 app.Logger.LogInformation("Forwarded headers: {ForwardedHeaders}",
     ForwardedHeadersConfiguration.Describe(
         app.Services.GetRequiredService<IOptions<ForwardedHeadersOptions>>().Value));
+
+// 生效的 auth 限額（H1，2026-12-12）。**這裡的讀取是安全的**：`app` 已建好 ⇒ 設定來源
+// 已完整（與 `AddRateLimiter` 回呼內那一則「Build 之前不完整」的實測不衝突）。
+// 它讓「forwarding 壞掉 ⇒ 所有客戶端共用 proxy 一個桶」在日誌裡有一半線索：
+// 上一行印 forwarding 模式，這一行印生效的 per-IP 額度與桶數（另一半的因果寫在
+// `AuthRateLimitOptions` 的類別摘要）。
+var authRateLimitAtStartup = new AuthRateLimitOptions();
+app.Configuration.GetSection(AuthRateLimitOptions.Section).Bind(authRateLimitAtStartup);
+authRateLimitAtStartup = authRateLimitAtStartup.Normalized();
+app.Logger.LogInformation(
+    "Auth rate limits: login TokenLimit {Login}, refresh TokenLimit {Refresh}, window {WindowSeconds}s, shards {Shards} (per-IP; requires forwarded headers)",
+    authRateLimitAtStartup.LoginPermitLimit,
+    authRateLimitAtStartup.RefreshPermitLimit,
+    authRateLimitAtStartup.WindowSeconds,
+    authRateLimitAtStartup.PartitionCount);
 
 app.Use(async (context, next) =>
 {

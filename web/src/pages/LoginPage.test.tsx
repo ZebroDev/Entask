@@ -1,8 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { toast } from "sonner";
 import { LoginPage } from "./LoginPage";
 import { useAuth } from "@/stores/auth";
+
+vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
 function renderLogin() {
   return render(
@@ -12,9 +15,16 @@ function renderLogin() {
   );
 }
 
+function submitLogin() {
+  fireEvent.change(screen.getByLabelText("帳號"), { target: { value: "admin" } });
+  fireEvent.change(screen.getByLabelText("密碼"), { target: { value: "x" } });
+  fireEvent.click(screen.getByRole("button", { name: "登入系統" }));
+}
+
 beforeEach(() => {
   // 真 store 的 login 會打網路；本檔只驗表單，不送出。
   useAuth.setState({ login: vi.fn() });
+  vi.clearAllMocks();
 });
 
 afterEach(() => {
@@ -46,6 +56,47 @@ describe("LoginPage 展示帳號填入", () => {
     expect(screen.queryByText("快速體驗 / 開發者預設帳號")).toBeNull();
     // 對照組：表單本體不受閘門影響。
     expect(screen.getByRole("button", { name: "登入系統" })).toBeInTheDocument();
+  });
+});
+
+describe("LoginPage 的錯誤訊息", () => {
+  // H1（2026-12-12）：429 是限流、不是帳密錯誤。顯示成「請檢查帳號密碼」會讓使用者
+  // 反覆重試，把同一個 IP 的 login 桶維持在空的。
+  it("login 回 429 時顯示速率限制訊息", async () => {
+    useAuth.setState({
+      login: vi.fn().mockRejectedValue({
+        name: "AxiosError",
+        message: "Request failed with status code 429",
+        isAxiosError: true,
+        response: { status: 429 },
+      }),
+    });
+    renderLogin();
+
+    submitLogin();
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("請求過於頻繁，請稍後再試")
+    );
+  });
+
+  // 反向對照：401 仍走登入頁刻意的泛用訊息（不分「帳號不存在」與「密碼錯誤」）。
+  it("login 回 401 時仍顯示泛用的帳密錯誤訊息", async () => {
+    useAuth.setState({
+      login: vi.fn().mockRejectedValue({
+        name: "AxiosError",
+        message: "Request failed with status code 401",
+        isAxiosError: true,
+        response: { status: 401 },
+      }),
+    });
+    renderLogin();
+
+    submitLogin();
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("登入失敗，請檢查帳號密碼")
+    );
   });
 });
 

@@ -23,8 +23,24 @@ function make401Error(url: string, adapter?: InternalAxiosRequestConfig["adapter
   return {
     name: "AxiosError",
     message: "Request failed with status code 401",
+    isAxiosError: true,
     config,
     response: { status: 401 } as AxiosResponse,
+  } as AxiosError;
+}
+
+function makeStatusError(status: number, url: string): AxiosError {
+  const config = {
+    url,
+    method: "post",
+    headers: new AxiosHeaders(),
+  } as unknown as InternalAxiosRequestConfig;
+  return {
+    name: "AxiosError",
+    message: `Request failed with status code ${status}`,
+    isAxiosError: true,
+    config,
+    response: { status } as AxiosResponse,
   } as AxiosError;
 }
 
@@ -129,6 +145,31 @@ describe("api 401 refresh 攔截器", () => {
     expect(useAuth.getState()).toMatchObject({ user: null, tokens: null, teamId: null });
     expect(queryClient.getQueryData(["projects"])).toBeUndefined();
     expect(redirectSpy).toHaveBeenCalledWith();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  // H1（2026-12-12）：refresh 的 429 是「這個 IP 的桶滿了」，不是 session 失效。
+  // 清 token 會把共用出口 IP（辦公室 NAT／CGNAT）的正常使用者強制登出，而重新登入
+  // 打的又是同一個 IP 的 login 桶 ⇒ 反覆登出。429 必須保留 session，讓呼叫端稍後重試。
+  it("refresh 回 429 時保留 session、storage 與查詢快取，不導向登入", async () => {
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(SESSION));
+    useAuth.setState({ user: SESSION.user, tokens: SESSION.tokens, teamId: SESSION.teamId });
+    queryClient.setQueryData(["projects"], [{ id: "a-project" }]);
+    const rateLimited = makeStatusError(429, "/auth/refresh");
+    vi.spyOn(api, "post").mockRejectedValue(rateLimited);
+    const redirectSpy = vi.spyOn(navigation, "redirectToLogin").mockImplementation(() => {});
+
+    const error = make401Error("/teams", okAdapter);
+    await expect(rejected()(error)).rejects.toBe(rateLimited);
+
+    expect(JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY)!)).toEqual(SESSION);
+    expect(useAuth.getState()).toMatchObject({
+      user: SESSION.user,
+      tokens: SESSION.tokens,
+      teamId: SESSION.teamId,
+    });
+    expect(queryClient.getQueryData(["projects"])).toEqual([{ id: "a-project" }]);
+    expect(redirectSpy).not.toHaveBeenCalled();
     expect(api.post).toHaveBeenCalledTimes(1);
   });
 

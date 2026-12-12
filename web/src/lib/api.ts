@@ -1,4 +1,4 @@
-import axios from "axios";
+import axios, { isAxiosError } from "axios";
 import { useAuth } from "@/stores/auth";
 import { queryClient } from "@/lib/query-client";
 import { AUTH_STORAGE_KEY } from "@/lib/storage-keys";
@@ -115,7 +115,12 @@ api.interceptors.response.use(
         // H-2：session 已換 ⇒ 這次 refresh（無論成敗）都不屬於目前 session，
         // 不得清除或覆寫它；把原始 401 還給呼叫端。
         if (epochAtStart !== sessionEpoch) throw error;
-        if (!refreshSucceeded) {
+        // H1（2026-12-12）：refresh 的 429 是「這個 IP 的桶滿了」，不是 session 失效。
+        // 清 token 會把共用出口 IP（辦公室 NAT／CGNAT）的正常使用者強制登出，而重新登入
+        // 打的又是同一個 IP 的 login 桶 ⇒ 反覆登出。保留 session，把 429 原樣回給呼叫端；
+        // 桶補回後下一次請求會再觸發 refresh。
+        const rateLimited = isAxiosError(retryError) && retryError.response?.status === 429;
+        if (!refreshSucceeded && !rateLimited) {
           // refresh 本身失敗：session 已失效，清除並導向登入。
           // 查詢快取也要清（F-01／L-10）：強制登出後不得留著前一帳號的資料。
           try { localStorage.removeItem(AUTH_STORAGE_KEY); } catch { /* 忽略 */ }
@@ -124,7 +129,7 @@ api.interceptors.response.use(
           navigation.redirectToLogin();
           throw error;
         }
-        // refresh 成功但重試失敗：session 仍健康，僅回傳重試錯誤
+        // refresh 成功但重試失敗，或 refresh 被限流：session 仍健康，僅回傳錯誤
         throw retryError;
       }
     }

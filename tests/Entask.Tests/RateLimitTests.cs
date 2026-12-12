@@ -56,6 +56,19 @@ public class RateLimitOptionsTests
         Assert.Equal(60, options.TokensPerPeriod);
         Assert.Equal(TimeSpan.FromSeconds(60), options.ReplenishmentPeriod);
     }
+
+    [Fact]
+    public void TokenBucketOptions_MatchTheDerivedValues_AndNeverQueue()
+    {
+        // 兩條政策共用這個形狀（列舉面與匿名認證）。漂移不會有紅燈，所以釘在這裡。
+        var bucket = new RateLimitOptions().ToTokenBucketOptions();
+
+        Assert.Equal(60, bucket.TokenLimit);
+        Assert.Equal(10, bucket.TokensPerPeriod);
+        Assert.Equal(TimeSpan.FromSeconds(10), bucket.ReplenishmentPeriod);
+        Assert.Equal(0, bucket.QueueLimit);
+        Assert.True(bucket.AutoReplenishment);
+    }
 }
 
 /// <summary>

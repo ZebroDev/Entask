@@ -69,14 +69,5 @@ public static class RateLimitPolicy
     public static RateLimitPartition<string> CreateLimiter(HttpContext context, RateLimitOptions options) =>
         RateLimitPartition.GetTokenBucketLimiter(
             PartitionKey(context),
-            _ => new TokenBucketRateLimiterOptions
-            {
-                TokenLimit = options.PermitLimit,
-                TokensPerPeriod = options.TokensPerPeriod,
-                ReplenishmentPeriod = options.ReplenishmentPeriod,
-                // **0 是刻意的**：排隊會把請求扣在閘門前直到有名額，呼叫端看到的是一個
-                // 「很慢但成功」的請求——前端 300ms debounce 的意義同時消失，而且呼叫端
-                // 無從得知自己被限流。要退讓就當場說（429 ＋ `Retry-After`）。
-                QueueLimit = 0,
-            });
+            _ => options.ToTokenBucketOptions());
 }
