@@ -6,6 +6,18 @@ Entask 所有值得注意的變更都記錄在本檔。
 格式以 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 為基礎，
 且本專案遵循[語意化版本](https://semver.org/spec/v2.0.0.html)。
 
+## [1.0.11] - 2026-12-12
+
+### 安全性
+
+- 公開 repo 的 CI 現在會執行 NuGet 與 npm 執行期依賴的弱點掃描。1.0.10 的說明描述的是私有來源庫的 workflow；本版讓公開 workflow 與之一致。
+
+### 備註
+
+- 僅文件與 CI；沒有執行期程式碼、資料庫遷移或設定變更。
+- 自架文件補上 `TrustAllProxies=true` 與 auth 限流分區的說明，以及小部署的 login／refresh 建議值。
+- `docker-compose.yml` 註明內附的 stack 只提供 HTTP，前面必須有 TLS 終結代理。
+
 ## [1.0.10] - 2026-12-12
 
 ### 安全性
@@ -15,7 +27,7 @@ Entask 所有值得注意的變更都記錄在本檔。
 
 ### 備註
 
-- CI 在後端與前端 job 掃描 NuGet 與 npm 執行期依賴的已知漏洞。
+- CI 在後端與前端 job 掃描 NuGet 與 npm 執行期依賴的已知漏洞。（1.0.11 更正：這句描述的是私有來源庫的 workflow；公開 workflow 自 1.0.11 起才有這些掃描。）
 - 沒有資料庫 migration。若 Entask 跑在反向代理後面，請設定 `ForwardedHeaders`，login／refresh 限流才會按客戶端 IP 計算；未設定時所有客戶端會共用代理的桶。隨附的 `fly.toml` 已讀取 `Fly-Client-Ip`。
 
 ## [1.0.9] - 2026-12-11

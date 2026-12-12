@@ -42,6 +42,37 @@ jobs:
     - name: Restore dependencies
       run: dotnet restore
 
+    # 弱點掃描（M9）：Dependabot 只在有警報時通知，這裡把它變成每次 push／PR 的硬閘門。
+    # `dotnet list package --vulnerable` 的 exit code 恆為 0，所以要解析 JSON 自己判。
+    # `jq -e` 在「有任一漏洞」時回 false ⇒ 非零；JSON 解析失敗也非零（不是靜默綠）。
+    - name: Check for vulnerable NuGet packages
+      run: |
+        # 掃描本身失敗時 `dotnet list` 仍可能 exit 0（NuGet 資料源不可達只留 NU1900），
+        # 而那個形狀與「0 漏洞」相同 ⇒ 這裡必須自己把「沒掃到」與「掃到 0 個」分開。
+        if ! dotnet list Entask.sln package --vulnerable --include-transitive --format json > vulnerable.json 2> vulnerable.err; then
+          echo "::error::NuGet vulnerability scan failed to run"
+          cat vulnerable.err
+          exit 1
+        fi
+        if [ -f vulnerable.err ] && grep -q 'NU1900' vulnerable.err; then
+          echo "::error::NuGet vulnerability data unavailable (NU1900)"
+          cat vulnerable.err
+          exit 1
+        fi
+        # `version` 與至少一個 project 是「掃描真的產生了預期形狀」的證據；schema 漂移就紅。
+        # 沒有漏洞時，每個 project 只有 `path`、**沒有 `frameworks` 鍵** ⇒ 下面一定要 `// []`，
+        # 否則 `null[]` 會讓 jq 直接報錯（＝零漏洞反而紅）。
+        if ! jq -e '.version == 1 and (.projects | length > 0)' vulnerable.json > /dev/null; then
+          echo "::error::NuGet vulnerability scan produced an unexpected shape"
+          cat vulnerable.json
+          exit 1
+        fi
+        if ! jq -e '[.projects[] | (.frameworks // [])[] | (.topLevelPackages[]?, .transitivePackages[]?) | select((.vulnerabilities // []) | length > 0)] | length == 0' vulnerable.json; then
+          echo "::error::Vulnerable NuGet packages detected"
+          cat vulnerable.json
+          exit 1
+        fi
+
     - name: Build
       run: dotnet build --no-restore -c Release
 
@@ -73,6 +104,12 @@ jobs:
     - name: Install dependencies
       working-directory: ./web
       run: npm ci
+
+    # 弱點掃描（M9）：只掃執行期依賴（--omit=dev）；dev-only 的殘餘另案追蹤，
+    # 不讓它們擋發布。
+    - name: Check for vulnerable npm packages (runtime only)
+      working-directory: ./web
+      run: npm audit --omit=dev
 
     # oxlint。私有版在 2026-10-10 補上這一步（當時實查 `grep -n "lint\|oxlint" ci.yml`
     # ⇒ 0 命中），overlay 版還停在 2026-10-06 的版本、沒有跟著同步（2026-10-16 實查 diff）。

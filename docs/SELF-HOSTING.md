@@ -224,12 +224,31 @@ Two more things worth knowing when you put a proxy in front:
   prefix headers), so the client address and the scheme it records come from your proxy — once that
   proxy is trusted. Only loopback is trusted by default, so a proxy on another host has to be named
   in `ForwardedHeaders__KnownProxies` (or set `ForwardedHeaders__TrustAllProxies=true`, which trusts
-  any peer and is only for a proxy address you cannot pin). Until you do that, anything that records
+  any peer and is only for a proxy address you cannot pin). `TrustAllProxies=true` also lets a
+  client that can reach the app directly choose its own forwarded IP — and with it the auth
+  rate-limit partition. Use `KnownProxies` whenever you can. Until you do that, anything that records
   a client address — for example the address recorded alongside a refresh token — records your
   proxy's address.
 - `X-Forwarded-Proto` is what `Request.IsHttps` follows, and HSTS hangs off that (outside
   Development). The application still has no HTTPS redirection and no secure-cookie policy, so a
   TLS-terminating proxy in front of plain HTTP does not produce redirect loops.
+
+### Auth rate limits
+
+Since v1.0.10, `POST /api/auth/login` and `POST /api/auth/refresh` are rate limited per client IP.
+The defaults are 120 login and 600 refresh requests per minute in steady state; a bucket that has
+been idle can burst to twice that in the first minute. They are sized for a shared office egress,
+not per user:
+
+| Deployment | `AuthRateLimit__LoginPermitLimit` | `AuthRateLimit__RefreshPermitLimit` |
+|---|---|---|
+| 1–10 users | 20 | 30 |
+| 10–100 users behind one egress IP | 120 (default) | 600 (default) |
+| Larger or multiple sites sharing an IP | raise as needed | raise as needed |
+
+The limits are per IP (a hashed partition of the client IP), not per account. Per-account lockout —
+five failed logins, then 15 minutes — remains the password-guessing guard. If you run behind a
+proxy, configure `ForwardedHeaders` first (above); otherwise every client shares the proxy's bucket.
 
 ## 8. Troubleshooting
 

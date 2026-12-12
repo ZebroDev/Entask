@@ -6,6 +6,18 @@ All notable changes to Entask are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.11] - 2026-12-12
+
+### Security
+
+- The public CI workflow now runs the NuGet and npm runtime dependency vulnerability scans. The 1.0.10 note described the private source repository's workflow; this release makes the public workflow match it.
+
+### Notes
+
+- Documentation and CI only. No runtime code, database migrations, or configuration changes.
+- Self-hosting: `TrustAllProxies=true` also lets a directly reachable client choose its auth rate-limit partition; prefer `KnownProxies`. The guide now includes small-deployment login and refresh limits.
+- `docker-compose.yml` now says the bundled stack is plain HTTP and must sit behind a TLS terminator.
+
 ## [1.0.10] - 2026-12-12
 
 ### Security
@@ -15,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Notes
 
-- CI now scans NuGet and npm runtime dependencies for known vulnerabilities on every backend and frontend job.
+- CI now scans NuGet and npm runtime dependencies for known vulnerabilities on every backend and frontend job. (Corrected in 1.0.11: this described the private source workflow; the public workflow gains the scans in 1.0.11.)
 - No database migrations. If Entask runs behind a reverse proxy, configure `ForwardedHeaders` so login and refresh limits apply per client IP; without it, all clients share the proxy's bucket. The bundled `fly.toml` already reads `Fly-Client-Ip`.
 
 ## [1.0.9] - 2026-12-11

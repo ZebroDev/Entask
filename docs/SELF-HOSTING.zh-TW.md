@@ -207,11 +207,28 @@ location /hubs/ {
   所以客戶端位址與 scheme 取決於你的代理——前提是那個代理被信任。預設只信任 loopback，
   代理在其他主機時要把它的位址寫進 `ForwardedHeaders__KnownProxies`（或設
   `ForwardedHeaders__TrustAllProxies=true`，那會信任任何對端，只在釘不住代理位址時用）。
-  在你設定之前，任何記錄客戶端位址的東西——例如與 refresh token 一起記錄的位址——記到的
-  是你代理的位址。
+  `TrustAllProxies=true` 也會讓能直接連到 app 的客戶端自選 forwarded IP——連帶選到不同的
+  auth 限流分區；能用 `KnownProxies` 就不要用它。在你設定之前，任何記錄客戶端位址的東西
+  ——例如與 refresh token 一起記錄的位址——記到的是你代理的位址。
 - `X-Forwarded-Proto` 是 `Request.IsHttps` 的依據，HSTS 就掛在它上面（非 Development
   環境）。應用程式仍然沒有 HTTPS 重導、也沒有 secure-cookie 政策，所以一台 TLS 終結代理
   放在純 HTTP 前面不會產生重導迴圈。
+
+### Auth 限流
+
+自 v1.0.10 起，`POST /api/auth/login` 與 `POST /api/auth/refresh` 按客戶端 IP 限流。預設
+穩態是每分鐘 120 次 login、600 次 refresh；閒置過的桶在第一分鐘最多可以送兩倍。這些數字
+是照「公司共用出口」的規模抓的，不是按人頭：
+
+| 部署規模 | `AuthRateLimit__LoginPermitLimit` | `AuthRateLimit__RefreshPermitLimit` |
+|---|---|---|
+| 1–10 人 | 20 | 30 |
+| 10–100 人共用一個出口 IP | 120（預設） | 600（預設） |
+| 更大、或多個據點共用 IP | 視需要調高 | 視需要調高 |
+
+限流是 per IP（客戶端 IP 的雜湊分區），不是 per account。per-account lockout——連續 5 次
+登入失敗鎖 15 分鐘——仍是猜密碼的防線。若跑在代理後面，先設定 `ForwardedHeaders`（見上）；
+否則所有客戶端會共用代理的桶。
 
 ## 8. 疑難排解
 
