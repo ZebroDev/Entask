@@ -14,6 +14,7 @@ using Entask.Api;                     // T1 實查回報：Program.cs 是 top-le
 using Entask.Api.Authorization;
 using Entask.Api.Endpoints;
 using Entask.Api.Options;
+using Entask.Api.Security;
 using Entask.Board.Copying;
 using Entask.Core;
 using Entask.Core.Abstractions;
@@ -64,6 +65,21 @@ builder.Services.AddOptions<JwtOptions>()
         "Jwt:Secret 未設定或不足 32 bytes")
     .ValidateOnStart();
 builder.Services.AddScoped<JwtTokenService>();
+
+// 2026-12-13 外部審查的兩個 process 內安全性協作物件：
+// - TimeProvider：讓 `/me/password` 失敗限流的 15 分鐘窗在測試裡可控，不必等真的 15 分鐘。
+// - PasswordChangeThrottle：per-user 的失敗計數（N19；per-process caveat 見類別摘要）。
+// - LoginTimingEqualizer：登入早退路徑的雜湊成本等化（舊 M6 時序 oracle）。
+builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
+builder.Services.AddSingleton<PasswordChangeThrottle>();
+// IPasswordHasher 是 scoped：singleton 只保存預先算好的 dummy hash，不持有 hasher。
+builder.Services.AddSingleton<LoginTimingEqualizer>(sp =>
+{
+    using var scope = sp.CreateScope();
+    var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<ApplicationUser>>();
+    return new LoginTimingEqualizer(
+        hasher.HashPassword(new ApplicationUser(), "timing-equalizer-dummy-not-a-credential"));
+});
 
 // 預設值只在 JwtOptions 的屬性初始化定義一次。這裡做「空字串視同未設定」的正規化，
 // 而且**只讀已綁定的選項、不讀 `builder.Configuration`**。

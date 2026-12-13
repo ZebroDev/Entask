@@ -85,25 +85,28 @@ public class CopyHardeningTests : IClassFixture<ApiWebApplicationFactory>
     }
 
     // 這一條與上面 `CardCopy_NoPermission_Returns403` 的分工：
-    // carol 對**來源卡片所屬專案**連 `card.read` 都沒有 ⇒ 擋在 `RequireProjectPermission`
-    // 篩選器（那是 Task 2 的範圍）。erin 有 `card.read`（過得了篩選器）但沒有 `card.create`
-    // ⇒ 擋在**本任務改的手寫站點**（CopyEndpoints.cs 的 `CardCreate` 檢查）。
+    // carol 對**來源卡片所屬專案**什麼都沒有 ⇒ 擋在 `RequireProjectPermission`
+    // 篩選器（那是 Task 2 的範圍）。erin 有 `project.edit`（過得了 N15(b) 收緊後的
+    // 來源篩選器）但沒有 `card.create` ⇒ 擋在**本任務改的手寫站點**
+    // （CopyEndpoints.cs 的 `CardCreate` 檢查）。
     [Fact]
     public async Task CardCopy_TeamMemberWithoutCardCreate_Returns403WithCode()
     {
         var (projectId, _, _, cardId) = await SetupAsync();
         var teamId = FindTeamId(projectId);
-        // 「工程師」：card.read ✓、card.create ✗（RoleSeed 的系統範本）
-        var erinToken = await CreateEngineerTokenAsync(teamId, "copy-erin", "複製艾琳");
+        // card.read ✓（舊的來源權限）、card.create ✗（目標端）、project.edit ✓（篩選器）。
+        var erinToken = await CreateProbeTokenAsync(teamId, "copy-erin", "複製艾琳",
+            PermissionCodes.ProjectRead, PermissionCodes.CardRead, PermissionCodes.ProjectEdit);
 
-        // 正向控制（Task 3 審查的 Minor 2）：erin 真的拿到了來源專案的 `card.read`
-        // ——也就是成員指派真的生效、她過得了來源端那個 `RequireProjectPermission` 篩選器。
+        // 正向控制（Task 3 審查的 Minor 2）：erin 真的拿到了來源專案的 `card.read`。
         // 少了它，下面那個 403 哪天改成來自篩選器時，這支測試會**靜默退化**成一支篩選器測試：
         // 兩層發出的 body 逐位元相同（都是 `permission.denied`），斷言照樣綠，
         // 而 `CopyEndpoints` 手寫站點的覆蓋就無聲消失了。
+        // 篩選器現在要求的是 `project.edit`——那由 `AssertHasProjectEditAsync` 直接釘住。
         var readReq = new HttpRequestMessage(HttpMethod.Get, $"/api/cards/{cardId}");
         readReq.Headers.Authorization = new("Bearer", erinToken);
         Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(readReq)).StatusCode);
+        await AssertHasProjectEditAsync(erinToken, projectId);
 
         // body 的 targetListId 留空 ⇒ 目標就是卡片自己所在的列表（同一個專案）
         var req = new HttpRequestMessage(HttpMethod.Post, $"/api/cards/{cardId}/copy");
@@ -125,14 +128,17 @@ public class CopyHardeningTests : IClassFixture<ApiWebApplicationFactory>
     public async Task ListCopy_TeamMemberWithoutBoardEdit_Returns403WithCode()
     {
         var (projectId, boardId, listId, _) = await SetupAsync();
-        var token = await CreateEngineerTokenAsync(FindTeamId(projectId), "copy-frank", "複製弗蘭克");
+        // board.read ✓（舊的來源權限）、board.edit ✗（目標端）、project.edit ✓（篩選器）。
+        var token = await CreateProbeTokenAsync(FindTeamId(projectId), "copy-frank", "複製弗蘭克",
+            PermissionCodes.ProjectRead, PermissionCodes.BoardRead, PermissionCodes.ProjectEdit);
+        await AssertHasProjectEditAsync(token, projectId);
 
         // 正向控制：目標不存在 ⇒ **404 由 handler 發出**，所以這個請求已經走過篩選器了
         // ⇒ 下面那個 403 只可能是手寫站點發的。
         //
         // 這一支刻意用「同一條路線上的 404」而不是站點 4 那種「另一個端點的 200」：後者只證明了
-        // 探針有 `board.read`；篩選器哪天被收緊成 `board.edit`，那個 GET 照樣 200、下面照樣 403
-        // 綠燈，而手寫站點的覆蓋已經無聲消失。on-route 探針**同時**涵蓋「探針掉了權限」與
+        // 探針有 `board.read`；篩選器再被收緊時，那個 GET 照樣 200、下面照樣 403 綠燈，
+        // 而手寫站點的覆蓋已經無聲消失。on-route 探針**同時**涵蓋「探針掉了權限」與
         // 「篩選器被收緊」兩種退化——`CardCopy_NonexistentTargetList_Returns404` 是站點 4 的
         // 同型探針（但它是獨立一支，所以站點 4 自己那支仍留著 200 控制）。
         Assert.Equal(HttpStatusCode.NotFound,
@@ -140,7 +146,7 @@ public class CopyHardeningTests : IClassFixture<ApiWebApplicationFactory>
                 body: new { targetBoardId = Guid.NewGuid() })).StatusCode);
 
         // body 的 targetBoardId 留空 ⇒ 目標就是清單自己所在的看板（同一個專案）。
-        // 工程師有 `board.read` 而沒有 `board.edit` ⇒ 擋在 CopyEndpoints 的手寫站點。
+        // 探針有 `board.read` 而沒有 `board.edit` ⇒ 擋在 CopyEndpoints 的手寫站點。
         await AssertPermissionDeniedAsync(await SendWithTokenAsync(token, $"/api/lists/{listId}/copy"));
     }
 
@@ -148,7 +154,10 @@ public class CopyHardeningTests : IClassFixture<ApiWebApplicationFactory>
     public async Task BoardCopy_TeamMemberWithoutBoardCreate_Returns403WithCode()
     {
         var (projectId, boardId, _, _) = await SetupAsync();
-        var token = await CreateEngineerTokenAsync(FindTeamId(projectId), "copy-gina", "複製吉娜");
+        // board.read ✓（舊的來源權限）、board.create ✗（目標端）、project.edit ✓（篩選器）。
+        var token = await CreateProbeTokenAsync(FindTeamId(projectId), "copy-gina", "複製吉娜",
+            PermissionCodes.ProjectRead, PermissionCodes.BoardRead, PermissionCodes.ProjectEdit);
+        await AssertHasProjectEditAsync(token, projectId);
 
         // 正向控制：同站點 5，on-route 的 404（目標專案不存在）。
         Assert.Equal(HttpStatusCode.NotFound,
@@ -156,7 +165,7 @@ public class CopyHardeningTests : IClassFixture<ApiWebApplicationFactory>
                 body: new { targetProjectId = Guid.NewGuid() })).StatusCode);
 
         // body 的 targetProjectId 留空 ⇒ 目標就是看板自己所在的專案（同一個專案）。
-        // 工程師有 `board.read` 而沒有 `board.create`。
+        // 探針有 `board.read` 而沒有 `board.create`。
         await AssertPermissionDeniedAsync(await SendWithTokenAsync(token, $"/api/boards/{boardId}/copy"));
     }
 
@@ -165,7 +174,10 @@ public class CopyHardeningTests : IClassFixture<ApiWebApplicationFactory>
     {
         var (projectId, _, _, _) = await SetupAsync();
         var teamId = FindTeamId(projectId);
-        var token = await CreateEngineerTokenAsync(teamId, "copy-henry", "複製亨利");
+        // project.read ✓（舊的來源權限）、project.create ✗（目標端）、project.edit ✓（篩選器）。
+        var token = await CreateProbeTokenAsync(teamId, "copy-henry", "複製亨利",
+            PermissionCodes.ProjectRead, PermissionCodes.ProjectEdit);
+        await AssertHasProjectEditAsync(token, projectId);
 
         // 正向控制：這一站沒有「目標不存在」的分支（目標是 header 指的團隊，只驗它存不存在），
         // 走得比篩選器更遠的 on-route 探針是**缺 header 的 400**——400 由 handler 發出
@@ -175,28 +187,41 @@ public class CopyHardeningTests : IClassFixture<ApiWebApplicationFactory>
             (await SendWithTokenAsync(token, $"/api/projects/{projectId}/copy")).StatusCode);
 
         // 這一站與 5／6 不同：手寫站點查的是**目標團隊**（`X-Team-Id`）的 `project.create`，
-        // 不是來源專案——而工程師在該團隊有 `project.read`、沒有 `project.create`。
+        // 不是來源專案——而探針在該團隊有 `project.edit`、沒有 `project.create`。
         await AssertPermissionDeniedAsync(
             await SendWithTokenAsync(token, $"/api/projects/{projectId}/copy", teamId));
     }
 
-    // 建立一位「工程師」團隊成員並回傳她的 token。先登入再指派角色（與站點 4 同順序）
-    // ——權限是查 DB 的，不是看 token 裡的 claim。
-    private async Task<string> CreateEngineerTokenAsync(string teamId, string username, string displayName)
+    // 建立一位帶**指定權限碼**的自訂團隊角色成員並回傳她的 token。先登入再指派角色
+    // （與站點 4 同順序）——權限是查 DB 的，不是看 token 裡的 claim。
+    //
+    // N15(b)（2026-12-13）：四條複製路線的來源篩選器收緊為 `project.edit`。下面四支測試
+    // 驗的是**目標端**的手寫檢查，探針必須帶 `project.edit` 才過得了篩選器；否則 403 會
+    // 來自篩選器，手寫站點的覆蓋就無聲消失了（兩層的 body 逐位元相同）。
+    private async Task<string> CreateProbeTokenAsync(string teamId, string username, string displayName,
+        params string[] permissionCodes)
     {
-        var roles = await (await _client.GetAsync($"/api/teams/{teamId}/roles")).Content.ReadFromJsonAsync<JsonElement>();
-        // 用 `code` 不用 `name`：顯示名稱只是「第一次寫入」的預設值、之後是使用者的資料，
-        // 查找一律用 Code（RoleSeed 檔頭的原話）——用名稱當鍵會讓這支測試在有人改角色名時紅。
-        var engineerRoleId = roles.EnumerateArray()
-            .First(r => r.GetProperty("code").GetString() == SystemRoleCodes.Engineer).GetProperty("id").GetString()!;
+        var roleResp = await _client.PostAsync($"/api/teams/{teamId}/roles",
+            JsonContent.Create(new { name = $"{username} role", description = "測試用角色", permissionCodes }));
+        Assert.Equal(HttpStatusCode.OK, roleResp.StatusCode);
+        var roleId = (await roleResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
         await _client.PostAsync("/api/auth/users",
             JsonContent.Create(new { username, password = "Password1!", displayName }));
         var login = await _client.PostAsync("/api/auth/login",
             JsonContent.Create(new { username, password = "Password1!" }));
         var token = (await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("accessToken").GetString()!;
         await _client.PutAsync($"/api/teams/{teamId}/members",
-            JsonContent.Create(new { username, roleIds = new[] { engineerRoleId } }));
+            JsonContent.Create(new { username, roleIds = new[] { roleId } }));
         return token;
+    }
+
+    // 直接釘住探針的專案有效權限：`project.edit` 在，才表示上面那個 403 不是來源篩選器發的。
+    private async Task AssertHasProjectEditAsync(string token, string projectId)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, $"/api/projects/{projectId}/permissions/mine");
+        request.Headers.Authorization = new("Bearer", token);
+        var codes = await (await _client.SendAsync(request)).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Contains(PermissionCodes.ProjectEdit, codes.EnumerateArray().Select(c => c.GetString()!));
     }
 
     private async Task<HttpResponseMessage> SendWithTokenAsync(string token, string url,

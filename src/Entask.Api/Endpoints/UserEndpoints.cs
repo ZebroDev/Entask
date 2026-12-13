@@ -2,6 +2,8 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Identity;
+using Entask.Api.Options;
+using Entask.Api.Security;
 using Entask.Api.Storage;
 using Entask.Identity.Models;
 using Entask.Core;
@@ -15,6 +17,12 @@ public static class UserEndpoints
     // 頭像大小上限。回應的 @params max 由此除以 1024*1024 得出，兩者必須同源
     // ——否則改了上限、訊息卻還是舊數字（或反過來），而且沒有任何東西會變紅。
     private const long MaxAvatarFileSize = 5 * 1024 * 1024;
+
+    // 2026-12-13 外部審查 N20：全域 Kestrel 只有 1 MiB（JSON 端點夠用），而頭像端點
+    // 在此之前沒有 per-endpoint 豁免 ⇒ 1～5 MB 的頭像在進 handler 前就被 413 擋掉，
+    // 端點裡那個 `file.Length > MaxAvatarFileSize` 根本到不了。多出的 1 MiB 與附件同源：
+    // 給 multipart boundary 與欄位標頭。
+    private const long MaxAvatarMultipartBodySize = MaxAvatarFileSize + (1 * 1024 * 1024);
 
     private static bool IsValidAvatarFileName(string fileName)
     {
@@ -109,22 +117,40 @@ public static class UserEndpoints
             UpdatePasswordRequest req,
             ClaimsPrincipal principal,
             UserManager<ApplicationUser> userManager,
-            JwtTokenService tokens) =>
+            JwtTokenService tokens,
+            PasswordChangeThrottle throttle,
+            HttpContext http) =>
         {
             var (user, sessionError) = await ResolveCurrentUserAsync(principal, userManager);
             if (sessionError is not null) return sessionError;
+            var currentUser = user!;
 
-            var result = await userManager.ChangePasswordAsync(user!, req.CurrentPassword, req.NewPassword);
+            // N19（2026-12-13）：失敗導向的 per-user 限流。放在 ChangePasswordAsync **之前**
+            // ——被擋下時不得再驗一次現行密碼，否則限流只擋到「回應」、擋不到猜測成本。
+            if (throttle.IsBlocked(currentUser.Id, out var retryAfterSeconds))
+            {
+                http.Response.Headers.RetryAfter = retryAfterSeconds.ToString();
+                return ApiResults.TooManyRequests();
+            }
+
+            var result = await userManager.ChangePasswordAsync(currentUser, req.CurrentPassword, req.NewPassword);
             if (!result.Succeeded)
             {
                 var e = result.Errors.First();
+                // 只有 PasswordMismatch 消耗額度：新密碼太短之類的失敗不是在猜現行密碼。
+                if (IdentityErrorCodes.Map(e.Code) == ErrorCodes.IdentityPasswordMismatch)
+                    throttle.RecordFailure(currentUser.Id);
+                // 站點形狀是閘門 C 認得的 `code = IdentityErrorCodes.Map(…)`（identity 類）：
+                // 不改成簡寫區域變數，否則抽取器會以「不是同一個來源」大聲。
                 return Results.BadRequest(new { code = IdentityErrorCodes.Map(e.Code), message = e.Description });
             }
+
+            throttle.Reset(currentUser.Id);
 
             // 改密碼 ⇒ 撤銷**全部**有效 session（外部報告 C 類第 2 條）：token 裡沒有「這顆是
             // 哪個 session」的資訊 ⇒ 現行 session 也一起（access token 最多再活 30 分鐘，
             // 之後需以新密碼重新登入）。**必須成對**——只改密碼不撤銷，被改密碼的人也攔不住。
-            await tokens.RevokeAllActiveAsync(user!.Id, RevokedReasons.PasswordChanged);
+            await tokens.RevokeAllActiveAsync(currentUser.Id, RevokedReasons.PasswordChanged);
 
             return Results.Ok();
         });
@@ -201,7 +227,8 @@ public static class UserEndpoints
             return result.Succeeded
                 ? Results.Ok(new { AvatarUrl = user.AvatarUrl })
                 : ApiResults.InternalError(ErrorCodes.UserUpdateFailed);
-        }).DisableAntiforgery(); // 為了接受 multipart/form-data，且使用 JWT 驗證
+        }).WithMetadata(new RequestSizeLimitMetadata(MaxAvatarMultipartBodySize))
+          .DisableAntiforgery(); // 為了接受 multipart/form-data，且使用 JWT 驗證
 
         group.MapDelete("/avatar", async (
             ClaimsPrincipal principal,

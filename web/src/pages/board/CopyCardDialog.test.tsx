@@ -67,7 +67,11 @@ async function mockGet(opts: MockOpts = {}) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === "/cards/c1") return Promise.resolve({ data: card });
     if (url === "/projects/p1/permissions/mine")
-      return Promise.resolve({ data: opts.permissions ?? ["card.read", "card.edit", "card.create"] });
+      return Promise.resolve({
+        // N15(b)：複製來源端要求 `project.edit`，這裡的預設值就是「能開複製對話框」的
+        // 最小集合；個別測試要用 `permissions` 覆寫時請一併帶上它。
+        data: opts.permissions ?? ["card.read", "card.edit", "card.create", "project.edit"],
+      });
     if (url === "/projects") return Promise.resolve({ data: opts.projects ?? [P1, P2] });
     // 順序有意義：`/boards/b1/labels` 也以 `/boards/` 開頭，必須先判掉
     if (url.endsWith("/labels")) return Promise.resolve({ data: [] });
@@ -122,17 +126,28 @@ async function pick(dialog: HTMLElement, label: string, option: string) {
 }
 
 describe("CopyCardDialog 入口閘門", () => {
-  it("有 card.create 時工具列出現在複製鈕", async () => {
-    await mockGet({ permissions: ["card.read", "card.edit", "card.create"] });
+  it("有 card.create 與 project.edit 時工具列出現在複製鈕", async () => {
+    await mockGet({ permissions: ["card.read", "card.edit", "card.create", "project.edit"] });
     renderDialog(qc);
     await screen.findByDisplayValue("測試卡");
     expect(screen.getByRole("button", { name: "複製" })).toBeInTheDocument();
   });
 
   it("沒有 card.create 時沒有複製鈕", async () => {
-    await mockGet({ permissions: ["card.read", "card.edit"] });
+    await mockGet({ permissions: ["card.read", "card.edit", "project.edit"] });
     renderDialog(qc);
     await screen.findByDisplayValue("測試卡");
+    // 權限查詢已回來的控制：card.edit ⇒ 封存按鈕出現（否則下面的「不存在」可能是查詢還沒到）。
+    await screen.findByRole("button", { name: "封存" });
+    expect(screen.queryByRole("button", { name: "複製" })).toBeNull();
+  });
+
+  it("有 card.create 但沒有 project.edit（來源端）時沒有複製鈕", async () => {
+    // N15(b)：來源端沒得編輯就搬不走內容；按鈕留著只會點出 403。
+    await mockGet({ permissions: ["card.read", "card.edit", "card.create"] });
+    renderDialog(qc);
+    await screen.findByDisplayValue("測試卡");
+    await screen.findByRole("button", { name: "封存" });
     expect(screen.queryByRole("button", { name: "複製" })).toBeNull();
   });
 });

@@ -26,6 +26,7 @@ interface Props {
   list: ListResponse;
   showArchived: boolean;
   canEdit: boolean;
+  canCopy: boolean;
   canCreateCard: boolean;
   canDragList: boolean;
   canDragCards: boolean;
@@ -35,7 +36,7 @@ interface Props {
 
 // #22：React.memo——父層重繪（拖曳 overlay、顯示封存切換）不再連帶重繪整列；
 // 回呼 onRename 與 onCopy 由 BoardPage 以 useCallback 穩定化
-export const BoardListColumn = memo(function BoardListColumn({ list, showArchived, canEdit, canCreateCard, canDragList, canDragCards, onRename, onCopy }: Props) {
+export const BoardListColumn = memo(function BoardListColumn({ list, showArchived, canEdit, canCopy, canCreateCard, canDragList, canDragCards, onRename, onCopy }: Props) {
   const { t } = useTranslation(["common", "board"]);
   const [newTitle, setNewTitle] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -266,9 +267,11 @@ export const BoardListColumn = memo(function BoardListColumn({ list, showArchive
                 <DropdownMenuItem onSelect={() => setArchived.mutate()}>
                   {list.isArchived ? t("board:list.restore.action") : t("board:list.archive.action")}
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => onCopy(list)}>
-                  {t("board:list.copy.action")}
-                </DropdownMenuItem>
+                {canCopy && (
+                  <DropdownMenuItem onSelect={() => onCopy(list)}>
+                    {t("board:list.copy.action")}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem className="text-destructive" onSelect={() => setDeleteOpen(true)}>
                   {t("board:list.delete.action")}

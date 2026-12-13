@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Entask.Api.Authorization;
@@ -20,11 +19,6 @@ public static class AttachmentEndpoints
     // 總 body 上限由本端點的 per-endpoint RequestSizeLimitMetadata 提供（全域 Kestrel 1 MiB
     // 只在此端點豁免）；FormOptions.MultipartBodyLengthLimit 是「每個 multipart section」的
     // 上限，在 Program.cs 也指向同一個值。兩個上限都以 AttachmentLimits 為單一來源。
-
-    private sealed class RequestSizeLimitMetadata(long maxRequestBodySize) : IRequestSizeLimitMetadata
-    {
-        public long? MaxRequestBodySize { get; } = maxRequestBodySize;
-    }
 
     public static IEndpointRouteBuilder MapAttachments(this IEndpointRouteBuilder app)
     {

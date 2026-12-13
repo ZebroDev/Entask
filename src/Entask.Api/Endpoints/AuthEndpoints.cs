@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Entask.Api.Authorization;
 using Entask.Api.Dtos;
 using Entask.Api.Options;
+using Entask.Api.Security;
 using Entask.Core;
 using Entask.Core.Abstractions;
 using Entask.Identity;
@@ -24,6 +25,7 @@ public static class AuthEndpoints
             LoginRequest req,
             UserManager<ApplicationUser> userManager,
             JwtTokenService tokens,
+            LoginTimingEqualizer timing,
             HttpContext ctx) =>
         {
             // 下面四條失敗路徑**必須共用同一個碼**（＝同一份 body）：分開就等於憑
@@ -31,19 +33,28 @@ public static class AuthEndpoints
             // 守門員是 AuthErrorBodyTests 那支「四條路徑逐位元相同」。
             var user = await userManager.FindByNameAsync(req.Username);
             if (user is null)
+            {
+                // 舊 M6（2026-12-13 修）：不存在也要付一次同參數的密碼雜湊，否則回應時間
+                // 就是存在性 oracle。鎖定／停用兩條早退也一樣（見 LoginTimingEqualizer 摘要）。
+                timing.Equalize(userManager.PasswordHasher, req.Password);
                 return ApiResults.Unauthorized(ErrorCodes.AuthInvalidCredentials);
+            }
 
             // 鎖定檢查：失敗 5 次後 15 分鐘內即使密碼正確也拒絕
             if (await userManager.IsLockedOutAsync(user))
+            {
+                timing.Equalize(userManager.PasswordHasher, req.Password);
                 return ApiResults.Unauthorized(ErrorCodes.AuthInvalidCredentials);
+            }
 
             // 停用與刪除者共用既有的通用碼（D9）——**不新增錯誤碼**。
-            // 掛在密碼檢查之前是**成本**考量、不是機密性考量：兩種順序回的都是同一個 body
-            // （上面那條四路徑逐位元相同的測試看著它），所以提早 return 只是省下一次
-            // 為「永遠登不進來的帳號」做的 PBKDF2 雜湊。
-            // 時序上沒有新破口：不存在的帳號本來就在 FindByNameAsync 之後直接 return。
+            // 早退仍然付一次雜湊成本（timing.Equalize），理由同上：body 相同不夠，
+            // 回應時間也是同一條反列舉邊界。
             if (user.DeletedAt is not null || user.DeactivatedAt is not null)
+            {
+                timing.Equalize(userManager.PasswordHasher, req.Password);
                 return ApiResults.Unauthorized(ErrorCodes.AuthInvalidCredentials);
+            }
 
             if (!await userManager.CheckPasswordAsync(user, req.Password))
             {

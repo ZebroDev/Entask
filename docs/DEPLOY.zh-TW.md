@@ -286,6 +286,15 @@ New-SelfSignedCertificate -DnsName "entask.local" -CertStoreLocation "cert:\Loca
 </rule>
 ```
 
+### 反向代理與轉送標頭
+
+API 只信任你設定的對等端所送來的 `X-Forwarded-For` 與 `X-Forwarded-Proto`。若 IIS（或其他
+反向代理）是唯一的對等端，請用 `ForwardedHeaders__KnownProxies` 釘住它的位址；
+`ForwardedHeaders__TrustAllProxies=true` 只有在 app 的 socket 只會被該代理觸及
+（loopback 或私有介面）時才安全。能直接連到 Kestrel 的客戶端可以偽造這兩個標頭、自選
+per-IP 限流看到的位址，並影響 `Request.IsHttps`／HSTS。完整的信任面討論（含 Docker／Caddy
+overlay）見 `SELF-HOSTING.zh-TW.md` 第 7 節。
+
 ## 8. 備份排程
 
 使用 PostgreSQL 18 的 `pg_dump` 將 `entask` 資料庫匯出成 SQL 檔：

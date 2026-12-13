@@ -173,8 +173,8 @@ public static class ProjectEndpoints
         }).RequireAuthorization().RequireProjectPermission(PermissionCodes.ProjectRead);
 
         app.MapPost("/api/projects/{projectId:guid}/members", async (Guid projectId, AddProjectMemberRequest req, ClaimsPrincipal principal,
-            EntaskDbContext db, IAuditService audit, CollaborationConnectionRegistry connections,
-            PermissionCacheVersion permissionVersion) =>
+            EntaskDbContext db, IPermissionChecker permissions, IAuditService audit,
+            CollaborationConnectionRegistry connections, PermissionCacheVersion permissionVersion) =>
         {
             // 集合上限（2026-10-10 公開前硬化）：在任何 DB 工作之前——見 `RequestLimits` 的摘要。
             if (req.RoleIds is { Count: > RequestLimits.MaxReferenceIds })
@@ -213,9 +213,13 @@ public static class ProjectEndpoints
             if (user.DeactivatedAt is not null || user.DeletedAt is not null)
                 return MemberAssignmentErrors.InvalidTarget();
 
-            // RoleId 必須是系統範本或該成員所屬團隊的自訂角色
-            if (!await RoleIdsValidAsync(db, req.UserId, req.RoleIds))
+            // RoleId 必須是系統範本或**專案團隊**的自訂角色（N17，2026-12-13）。
+            if (!await RoleIdsValidAsync(db, project.TeamId, req.RoleIds))
                 return MemberAssignmentErrors.InvalidTarget();
+
+            // N16（2026-12-13）：授予後的角色權限聯集必須是操作者在這個專案的有效權限子集。
+            if (!await RoleGrantGuard.CanGrantProjectRolesAsync(db, permissions, principal, projectId, req.RoleIds))
+                return ApiResults.PermissionDenied();
 
             var existing = await db.ProjectMembers
                 .Where(m => m.ProjectId == projectId && m.UserId == req.UserId).Select(m => m.RoleId).ToListAsync();
@@ -243,8 +247,8 @@ public static class ProjectEndpoints
 
         // 全量重設該成員角色；roleIds 空 = 移除該成員
         app.MapPut("/api/projects/{projectId:guid}/members/{userId:guid}", async (Guid projectId, Guid userId, UpdateProjectMemberRequest req, ClaimsPrincipal principal,
-            EntaskDbContext db, IAuditService audit, CollaborationConnectionRegistry connections,
-            PermissionCacheVersion permissionVersion) =>
+            EntaskDbContext db, IPermissionChecker permissions, IAuditService audit,
+            CollaborationConnectionRegistry connections, PermissionCacheVersion permissionVersion) =>
         {
             // 集合上限（2026-10-10 公開前硬化）：在任何 DB 工作之前——見 `RequestLimits` 的摘要。
             if (req.RoleIds is { Count: > RequestLimits.MaxReferenceIds })
@@ -274,8 +278,12 @@ public static class ProjectEndpoints
             if (userState is null)
                 return MemberAssignmentErrors.InvalidTarget();
 
-            if (!await RoleIdsValidAsync(db, userId, req.RoleIds))
+            if (!await RoleIdsValidAsync(db, project.TeamId, req.RoleIds))
                 return MemberAssignmentErrors.InvalidTarget();
+
+            // N16（2026-12-13）：編輯後的權限集合同樣不得超出操作者在這個專案的有效權限。
+            if (!await RoleGrantGuard.CanGrantProjectRolesAsync(db, permissions, principal, projectId, req.RoleIds))
+                return ApiResults.PermissionDenied();
 
             // 差集重設（roleIds 空 = 移除成員）：同批 SaveChanges 內 EF insert 先於 delete，
             // 重疊角色會撞複合鍵 unique index → 500
@@ -376,12 +384,13 @@ public static class ProjectEndpoints
         => await db.Cards.CountAsync(c => c.List.Board.ProjectId == projectId
             && (c.Members.Any(m => m.UserId == userId) || c.Reviews.Any(r => r.ReviewerUserId == userId)));
 
-    // RoleId 必須是系統範本或該成員所屬團隊的自訂角色
-    private static async Task<bool> RoleIdsValidAsync(EntaskDbContext db, Guid userId, List<Guid> roleIds)
+    // 專案角色必須是系統範本或**專案團隊**的自訂角色（N17，2026-12-13）。
+    // 外部協作者（不屬於專案團隊）用系統範本——系統範本是全域的，不需要跨團隊自訂角色；
+    // 跨團隊自訂角色會讓 B 隊的 role.manage 改到 A 隊專案的權限，故不再接受。
+    private static async Task<bool> RoleIdsValidAsync(EntaskDbContext db, Guid projectTeamId, List<Guid> roleIds)
     {
-        var memberTeams = await db.TeamMembers.Where(m => m.UserId == userId).Select(m => m.TeamId).ToListAsync();
         var validCount = await db.Roles
-            .Where(r => roleIds.Contains(r.Id) && (r.TeamId == null || memberTeams.Contains(r.TeamId!.Value)))
+            .Where(r => roleIds.Contains(r.Id) && (r.TeamId == null || r.TeamId == projectTeamId))
             .CountAsync();
         return validCount == roleIds.Distinct().Count();
     }

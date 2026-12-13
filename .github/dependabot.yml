@@ -43,3 +43,17 @@ updates:
       actions-minor-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+
+  # N14（2026-12-13 外部安全審查）：compose 檔裡的映像（postgres、caddy）也要有版本更新。
+  # 公開庫的 PR 處理流程同上面：私有庫先升級並發版，再對該 PR 留言 `@dependabot recreate`
+  # ——直接合併會在下一次發布被鏡像覆蓋。
+  - package-ecosystem: docker-compose
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      docker-compose-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

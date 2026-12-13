@@ -14,7 +14,7 @@ services:
       ForwardedHeaders__TrustAllProxies: "true"
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11-alpine
     restart: unless-stopped
     depends_on:
       app:

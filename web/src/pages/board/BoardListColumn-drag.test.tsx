@@ -42,6 +42,7 @@ function renderColumn(dragging: boolean) {
           list={list}
           showArchived={false}
           canEdit
+          canCopy
           canCreateCard={false}
           canDragList
           canDragCards

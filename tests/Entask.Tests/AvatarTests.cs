@@ -3,6 +3,9 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Entask.Core;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Entask.Tests;
 
@@ -28,6 +31,25 @@ public class AvatarTests : IClassFixture<ApiWebApplicationFactory>
         streamContent.Headers.ContentType = new("image/png");
         content.Add(streamContent, "file", "avatar.png");
         return content;
+    }
+
+    // 2026-12-13 外部審查 N20：端點宣告 5 MiB，但全域 Kestrel 只有 1 MiB，且只有附件端點
+    // 有 per-endpoint 豁免 ⇒ 1～5 MB 的頭像在進 handler 前就被 413 擋掉。TestServer 不套用
+    // Kestrel 的 body 上限，所以這裡釘的是**端點 metadata 契約**（真正的執行期上限由 Kestrel
+    // 讀同一份 metadata）；6 MiB = 5 MiB 單檔 ＋ 1 MiB multipart overhead。
+    [Fact]
+    public void Avatar_Endpoint_DeclaresSixMiBBodyLimit()
+    {
+        var dataSource = _factory.Services.GetRequiredService<EndpointDataSource>();
+        var endpoint = dataSource.Endpoints
+            .OfType<RouteEndpoint>()
+            .Single(e => e.RoutePattern.RawText == "/api/me/avatar"
+                && e.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods.Contains("PUT") == true);
+
+        var limit = endpoint.Metadata.GetMetadata<IRequestSizeLimitMetadata>();
+
+        Assert.NotNull(limit);
+        Assert.Equal(6L * 1024 * 1024, limit!.MaxRequestBodySize);
     }
 
     [Fact]

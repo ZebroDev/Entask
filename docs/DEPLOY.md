@@ -302,6 +302,16 @@ certificate store.
 </rule>
 ```
 
+### Reverse proxy / forwarded headers
+
+The API reads `X-Forwarded-For` and `X-Forwarded-Proto` only from peers you configure. When IIS
+(or another reverse proxy) is the only peer, pin its address with
+`ForwardedHeaders__KnownProxies`; `ForwardedHeaders__TrustAllProxies=true` is safe only when the
+app's socket is reachable by that proxy alone (loopback or a private interface). A client that
+can reach Kestrel directly can forge both headers, choose the IP that per-IP rate limiting sees,
+and influence `Request.IsHttps` / HSTS. The full trust-boundary discussion (including the
+Docker/Caddy overlays) is in `SELF-HOSTING.md` §7.
+
 ## 8. Backup schedule
 
 Use PostgreSQL 18's `pg_dump` to export the `entask` database to a SQL file:

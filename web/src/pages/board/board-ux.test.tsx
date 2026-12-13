@@ -90,6 +90,7 @@ function renderColumn(list: ListResponse, onRename?: (name: string) => void) {
           list={l}
           showArchived={false}
           canEdit
+          canCopy
           canCreateCard={false}
           canDragList
           canDragCards={false}
@@ -322,6 +323,7 @@ describe("BoardListColumn 建卡（#12）", () => {
             list={listFixture}
             showArchived={false}
             canEdit
+            canCopy
             canCreateCard
             canDragList
             canDragCards={false}
@@ -415,13 +417,44 @@ describe("BoardPage 建卡樂觀 DOM（#12）", () => {
   });
 });
 
+// N15(b)（2026-12-13）：複製路線的來源端需要 `project.edit`。看板複製按鈕原本只 gate
+// `board.create`、清單複製入口原本只跟著 `board.edit` ⇒ 有目標權限但沒有來源
+// `project.edit` 的自訂角色仍看得到入口，點下去 403。這裡釘住「入口本身不該出現」。
+describe("BoardPage 複製入口的來源權限（N15(b)）", () => {
+  it("有 board.create／board.edit 但沒有 project.edit 時，看板與清單的複製入口都不出現", async () => {
+    const { api } = await import("@/lib/api");
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === "/boards/b1")
+        return Promise.resolve({ data: { ...boardDetailFixture, lists: [listFixture] } });
+      if (url === "/projects/p1/permissions/mine")
+        return Promise.resolve({ data: ["board.read", "board.edit", "board.create"] });
+      return Promise.resolve({ data: [] });
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/projects/p1/boards/b1"]}>
+          <Routes>
+            <Route path="/projects/:projectId/boards/:boardId" element={<BoardPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    // 權限查詢已回來的控制：board.edit ⇒ 列表選單出現。
+    fireEvent.pointerDown(await screen.findByRole("button", { name: "列表選單" }));
+    await screen.findByRole("menuitem", { name: "封存列表" });
+    expect(screen.queryByRole("button", { name: "複製看板" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "複製列表" })).not.toBeInTheDocument();
+  });
+});
+
 describe("BoardPage 複製看板", () => {
   it("點擊複製看板呼叫 POST copy、toast 並 invalidate board", async () => {
     const { api } = await import("@/lib/api");
     vi.mocked(api.get).mockImplementation((url: string) => {
       if (url === "/boards/b1") return Promise.resolve({ data: boardDetailFixture });
       if (url === "/projects/p1/permissions/mine")
-        return Promise.resolve({ data: ["board.read", "board.edit", "board.create"] });
+        return Promise.resolve({ data: ["board.read", "board.edit", "board.create", "project.edit"] });
       // 複製對話框的目標專案下拉：少了這一筆，選中的專案不在可見選項裡 ⇒ 確認鈕停用
       if (url === "/projects")
         return Promise.resolve({ data: [{ id: "p1", name: "P1" }, { id: "p2", name: "P2" }] });
@@ -481,7 +514,7 @@ describe("BoardPage 複製看板", () => {
     vi.mocked(api.get).mockImplementation((url: string) => {
       if (url === "/boards/b1") return Promise.resolve({ data: boardDetailFixture });
       if (url === "/projects/p1/permissions/mine")
-        return Promise.resolve({ data: ["board.read", "board.edit", "board.create"] });
+        return Promise.resolve({ data: ["board.read", "board.edit", "board.create", "project.edit"] });
       // 複製對話框的目標專案下拉：少了這一筆，選中的專案不在可見選項裡 ⇒ 確認鈕停用
       if (url === "/projects")
         return Promise.resolve({ data: [{ id: "p1", name: "P1" }, { id: "p2", name: "P2" }] });
@@ -517,7 +550,7 @@ describe("BoardPage 複製看板", () => {
     vi.mocked(api.get).mockImplementation((url: string) => {
       if (url === "/boards/b1") return Promise.resolve({ data: boardDetailFixture });
       if (url === "/projects/p1/permissions/mine")
-        return Promise.resolve({ data: ["board.read", "board.edit", "board.create"] });
+        return Promise.resolve({ data: ["board.read", "board.edit", "board.create", "project.edit"] });
       // 複製對話框的目標專案下拉：少了這一筆，選中的專案不在可見選項裡 ⇒ 確認鈕停用
       if (url === "/projects")
         return Promise.resolve({ data: [{ id: "p1", name: "P1" }, { id: "p2", name: "P2" }] });
@@ -563,7 +596,7 @@ describe("BoardPage 複製清單", () => {
       if (url === "/boards/b1")
         return Promise.resolve({ data: { ...boardDetailFixture, lists: [listFixture] } });
       if (url === "/projects/p1/permissions/mine")
-        return Promise.resolve({ data: ["board.read", "board.edit", "card.create"] });
+        return Promise.resolve({ data: ["board.read", "board.edit", "card.create", "project.edit"] });
       if (url === "/projects")
         return Promise.resolve({ data: [{ id: "p1", name: "P1" }, { id: "p2", name: "P2" }] });
       if (url === "/projects/p1/boards")
@@ -626,7 +659,7 @@ describe("BoardPage 複製清單", () => {
       if (url === "/boards/b1")
         return Promise.resolve({ data: { ...boardDetailFixture, lists: [listFixture] } });
       if (url === "/projects/p1/permissions/mine")
-        return Promise.resolve({ data: ["board.read", "board.edit", "card.create"] });
+        return Promise.resolve({ data: ["board.read", "board.edit", "card.create", "project.edit"] });
       if (url === "/projects")
         return Promise.resolve({ data: [{ id: "p1", name: "P1" }] });
       if (url === "/projects/p1/boards")

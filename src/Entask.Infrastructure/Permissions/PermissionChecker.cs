@@ -60,9 +60,12 @@ public class PermissionChecker : IPermissionChecker
             .FirstOrDefaultAsync();
         if (project is null) return [];
 
-        // 專案角色聯集
+        // 專案角色聯集（N17 縱深防禦，2026-12-13）：只採計系統範本或**專案團隊**的自訂角色。
+        // 跨團隊列即使存在（N15 複製或修法前的資料）也不生效——他隊的 role.manage
+        // 不能改到本專案的權限。端點側的 RoleIdsValidAsync 擋新列，這裡擋既有的。
         var projectCodes = await _db.ProjectMembers
-            .Where(m => m.ProjectId == projectId && m.UserId == userId)
+            .Where(m => m.ProjectId == projectId && m.UserId == userId
+                && (m.Role.TeamId == null || m.Role.TeamId == project.TeamId))
             .SelectMany(m => m.Role.RolePermissions)
             .Select(rp => rp.Permission.Code)
             .Distinct()

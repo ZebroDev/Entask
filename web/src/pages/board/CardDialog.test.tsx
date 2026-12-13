@@ -697,3 +697,35 @@ describe("分頁無障礙名稱的來源是譯文，不是寫死的字串", () =
     expect(screen.queryByRole("tab", { name: "Item Details" })).toBeNull();
   });
 });
+
+// N15(b)（2026-12-13）：複製路線的來源端需要 `project.edit`。卡片複製按鈕原本只 gate
+// `card.create` ⇒ 預設角色「專案助理」「測試工程師」看得到按鈕、點下去 403。這裡從
+// **使用者的有效權限**這一側釘住入口：沒有 `project.edit` 就不該出現。
+describe("CardDialog 複製入口的來源權限（N15(b)）", () => {
+  it("有 card.create 但沒有 project.edit 時不顯示複製按鈕", async () => {
+    const { api } = await import("@/lib/api");
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === "/cards/c1") return Promise.resolve({ data: cardFixture });
+      if (url === "/projects/p1/permissions/mine")
+        return Promise.resolve({ data: ["card.read", "card.edit", "card.create"] });
+      return Promise.resolve({ data: [] });
+    });
+    renderDialog();
+    await screen.findByDisplayValue("測試卡");
+    // 權限查詢已回來的控制：card.edit ⇒ 封存按鈕出現（否則下面的「不存在」可能是查詢還沒到）。
+    await screen.findByRole("button", { name: "封存" });
+    expect(screen.queryByRole("button", { name: "複製" })).not.toBeInTheDocument();
+  });
+
+  it("有 card.create 與 project.edit 時顯示複製按鈕", async () => {
+    const { api } = await import("@/lib/api");
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === "/cards/c1") return Promise.resolve({ data: cardFixture });
+      if (url === "/projects/p1/permissions/mine")
+        return Promise.resolve({ data: ["card.read", "card.edit", "card.create", "project.edit"] });
+      return Promise.resolve({ data: [] });
+    });
+    renderDialog();
+    expect(await screen.findByRole("button", { name: "複製" })).toBeInTheDocument();
+  });
+});

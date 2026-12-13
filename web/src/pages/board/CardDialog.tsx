@@ -623,7 +623,9 @@ export function CardDialog(props: CardDialogProps) {
               {card.data!.isArchived ? t("common:action.unarchive") : t("common:action.archive")}
             </Button>
           )}
-          {can("card.create") && (
+          {/* N15(b)：後端要求來源端的 project.edit；只 gate card.create 會讓
+              「專案助理」「測試工程師」看到按鈕、點下去 403。 */}
+          {can("card.create") && can("project.edit") && (
             <Button variant="outline" size="sm" onClick={() => setCopyOpen(true)}>
               {t("common:action.copy")}
             </Button>

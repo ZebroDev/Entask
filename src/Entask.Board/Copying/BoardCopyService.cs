@@ -266,14 +266,21 @@ public class BoardCopyService : IBoardCopyService
             _db.Projects.Add(newProject);
             await _db.SaveChangesAsync();
 
-            // 專案成員原樣複製
-            var members = await _db.ProjectMembers.AsNoTracking().Where(m => m.ProjectId == projectId).ToListAsync();
-            // 到職日凍結（Q1／R6）：複製出的成員列也是「新列」，同樣以**發起人**的時區凍結本地日
-            // ——來源列的 `JoinedLocalDate` 不沿用（那是來源動作當下的日界線）。值**提出迴圈外**
-            // （與其餘四個站點同形狀）：逐列各算一次的話，一批正好跨過本地午夜就會有兩個日界線。
-            var joinedLocalDate = TimeZones.LocalToday(DateTime.UtcNow, actorTz);
-            foreach (var m in members)
-                _db.ProjectMembers.Add(new ProjectMember { ProjectId = newProject.Id, UserId = m.UserId, RoleId = m.RoleId, JoinedAt = DateTime.UtcNow, JoinedLocalDate = joinedLocalDate });
+            // N15(b)（2026-12-13 裁定）：**跨團隊複製不搬成員列**。新專案屬於目標團隊；
+            // 把來源名冊原樣帶過去，等於讓另一個團隊的專案出現來源團隊的人，而來源團隊的
+            // 自訂角色在 N17 之後也不能綁到目標團隊的專案（`RoleIdsValidAsync` 只收系統
+            // 範本或專案團隊自訂角色）——那些列寫進去也不生效，只會製造下一批跨團隊資料。
+            // 同隊複製則原樣保留成員與角色（角色在該隊有效）。
+            if (project.TeamId == targetTeamId)
+            {
+                var members = await _db.ProjectMembers.AsNoTracking().Where(m => m.ProjectId == projectId).ToListAsync();
+                // 到職日凍結（Q1／R6）：複製出的成員列也是「新列」，同樣以**發起人**的時區凍結本地日
+                // ——來源列的 `JoinedLocalDate` 不沿用（那是來源動作當下的日界線）。值**提出迴圈外**
+                // （與其餘四個站點同形狀）：逐列各算一次的話，一批正好跨過本地午夜就會有兩個日界線。
+                var joinedLocalDate = TimeZones.LocalToday(DateTime.UtcNow, actorTz);
+                foreach (var m in members)
+                    _db.ProjectMembers.Add(new ProjectMember { ProjectId = newProject.Id, UserId = m.UserId, RoleId = m.RoleId, JoinedAt = DateTime.UtcNow, JoinedLocalDate = joinedLocalDate });
+            }
 
             // 專案範疇自訂欄位定義重建＋來源→新 ID 映射（卡片複製時以映射重建值）
             var projectFieldIdMap = new Dictionary<Guid, Guid>();

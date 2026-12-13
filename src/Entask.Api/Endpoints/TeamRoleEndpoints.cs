@@ -21,7 +21,7 @@ public static class TeamRoleEndpoints
 
         // 建立團隊自訂角色（team.role.manage）
         group.MapPost("/", async (Guid teamId, CreateRoleRequest req, EntaskDbContext db,
-            IAuditService audit, ClaimsPrincipal principal) =>
+            IPermissionChecker permissions, IAuditService audit, ClaimsPrincipal principal) =>
         {
             // 集合上限（2026-10-10 公開前硬化）：在任何 DB 工作之前——見 `RequestLimits` 的摘要。
             // 權限碼是字串不是 Guid，但與 id 清單共用同一個上限：它們是同一種東西（一批參照）。
@@ -46,6 +46,11 @@ public static class TeamRoleEndpoints
             if (permissionIds.Count != req.PermissionCodes.Distinct().Count())
                 return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "包含無效的權限碼" });
 
+            // N16（2026-12-13）：建立後的角色不得比建立者更有權限。
+            if (!await RoleGrantGuard.CanGrantTeamPermissionCodesAsync(
+                    permissions, principal, teamId, req.PermissionCodes))
+                return ApiResults.PermissionDenied();
+
             var role = new Role
             {
                 Id = Guid.NewGuid(), TeamId = teamId, Name = req.Name, Description = req.Description,
@@ -62,8 +67,8 @@ public static class TeamRoleEndpoints
 
         // 更新自訂角色
         group.MapPut("/{roleId:guid}", async (Guid teamId, Guid roleId, UpdateRoleRequest req, EntaskDbContext db,
-            IAuditService audit, ClaimsPrincipal principal, CollaborationConnectionRegistry connections,
-            PermissionCacheVersion permissionVersion) =>
+            IPermissionChecker permissions, IAuditService audit, ClaimsPrincipal principal,
+            CollaborationConnectionRegistry connections, PermissionCacheVersion permissionVersion) =>
         {
             // 集合上限（2026-10-10 公開前硬化）：在任何 DB 工作之前——見 `RequestLimits` 的摘要
             // 與 POST 那一站的同一句（權限碼與 id 清單共用同一個上限）。
@@ -90,6 +95,11 @@ public static class TeamRoleEndpoints
                 .Select(p => p.Id).ToListAsync();
             if (permissionIds.Count != req.PermissionCodes.Distinct().Count())
                 return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "包含無效的權限碼" });
+
+            // N16（2026-12-13）：編輯後的權限集合不得超出編輯者自己的有效權限。
+            if (!await RoleGrantGuard.CanGrantTeamPermissionCodesAsync(
+                    permissions, principal, teamId, req.PermissionCodes))
+                return ApiResults.PermissionDenied();
 
             // F-03：這次改權限會影響所有持有此角色的成員（團隊或專案層指派），先收集起來，
             // 成功寫入後一次中止他們的協作連線。

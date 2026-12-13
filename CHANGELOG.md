@@ -6,6 +6,43 @@ All notable changes to Entask are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.15] - 2026-12-14
+
+### Security
+
+- Copying a card, list, board, or project now requires `project.edit` on the **source**
+  project, not merely read access. Target-side checks are unchanged (`card.create`,
+  `board.edit`, `board.create`, and `project.create` in the target team). The copy buttons
+  for cards, boards, and lists are hidden when the user cannot edit the source project.
+- Cross-team project copies no longer copy project membership. A copy into another team
+  starts with no members; same-team copies keep members and roles.
+- Role grants are limited to the granter's own effective permissions when assigning team
+  members, creating or updating team roles, and assigning project members. Administrators
+  are exempt.
+- Project roles must be either global system templates or custom roles owned by the
+  project's own team. Cross-team role bindings no longer contribute permissions, as
+  defense in depth.
+- Avatar uploads accept files up to 6 MiB; the previous 5 MiB limit was being cut off by
+  the global 1 MiB request limit.
+- Password changes are throttled after 5 failed attempts per user within 15 minutes,
+  returning `429` with `Retry-After`; a successful change resets the counter.
+- Login takes the same path for unknown, locked, and disabled accounts, verifying against
+  a dummy hash so response timing does not reveal account state.
+
+### Fixed
+
+- Permission-denied responses use one shared error body shape across endpoints.
+
+### Changed
+
+- The bundled Caddy image is pinned to `2.11-alpine`, GitHub Actions in CI are pinned to
+  commit SHAs, and Dependabot covers the Docker Compose stack.
+
+### Notes
+
+- The only API contract changes are the stricter copy permissions and the new `429` on
+  password change.
+
 ## [1.0.14] - 2026-12-13
 
 ### Fixed

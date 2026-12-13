@@ -15,6 +15,10 @@ public static class CopyEndpoints
 {
     public static IEndpointRouteBuilder MapCopy(this IEndpointRouteBuilder app)
     {
+        // N15(b)（2026-12-13 裁定）：四條複製路線的**來源端**一律要求 `project.edit`。
+        // 複製是把來源內容帶出去（目標可落在別的專案／團隊），只憑 `*.read` 等於讓
+        // 「看得到」升級成「搬得走」——來源專案的可編輯者才是被授權處置這份內容的人。
+        // 目標端的手寫檢查（card.create／board.edit／board.create／project.create）不變。
         app.MapPost("/api/cards/{cardId:guid}/copy", async (Guid cardId, CopyCardRequest req, string? locale,
             ClaimsPrincipal principal,
             EntaskDbContext db, IBoardCopyService copy, IPermissionChecker checker,
@@ -47,7 +51,7 @@ public static class CopyEndpoints
             await hub.Clients.Group($"project:{targetProjectId}").SendAsync("CardCreated", payload);
 
             return Results.Ok(await CardEndpoints.GetCardResponseAsync(db, newId));
-        }).RequireAuthorization().RequireProjectPermission(PermissionCodes.CardRead);
+        }).RequireAuthorization().RequireProjectPermission(PermissionCodes.ProjectEdit);
 
         app.MapPost("/api/lists/{listId:guid}/copy", async (Guid listId, CopyListRequest req, string? locale,
             ClaimsPrincipal principal,
@@ -80,7 +84,7 @@ public static class CopyEndpoints
                     c.EstimatedHours == null ? (decimal?)null : c.EstimatedHours - c.EffortLogs.Sum(e => e.Hours)))
                 .ToListAsync();
             return Results.Ok(new ListResponse(newList.Id, newList.Name, newList.Position, newList.IsArchived, cards));
-        }).RequireAuthorization().RequireProjectPermission(PermissionCodes.BoardRead);
+        }).RequireAuthorization().RequireProjectPermission(PermissionCodes.ProjectEdit);
 
         app.MapPost("/api/boards/{boardId:guid}/copy", async (Guid boardId, CopyBoardRequest req, string? locale,
             ClaimsPrincipal principal,
@@ -103,7 +107,7 @@ public static class CopyEndpoints
                 .Select(b => new BoardSummaryResponse(b.Id, b.ProjectId, b.Name, b.Description, b.Position, b.IsArchived))
                 .FirstAsync();
             return Results.Ok(newBoard);
-        }).RequireAuthorization().RequireProjectPermission(PermissionCodes.BoardRead);
+        }).RequireAuthorization().RequireProjectPermission(PermissionCodes.ProjectEdit);
 
         app.MapPost("/api/projects/{projectId:guid}/copy", async (Guid projectId, CopyProjectRequest req,
             string? locale, HttpContext context,
@@ -135,7 +139,7 @@ public static class CopyEndpoints
                 .FirstAsync();
             await audit.AddAsync(userId, targetTeamId, AuditActions.ProjectCreated, "Project", newId, newProject.Name, null, newId);
             return Results.Ok(newProject);
-        }).RequireAuthorization().RequireProjectPermission(PermissionCodes.ProjectRead);
+        }).RequireAuthorization().RequireProjectPermission(PermissionCodes.ProjectEdit);
 
         return app;
     }

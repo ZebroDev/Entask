@@ -179,7 +179,8 @@ public static class TeamEndpoints
         }).RequirePermission(PermissionCodes.TeamRead);
 
         group.MapPut("/{teamId:guid}/members", async (
-            Guid teamId, AssignMemberRequest req, EntaskDbContext db, UserManager<ApplicationUser> userManager,
+            Guid teamId, AssignMemberRequest req, EntaskDbContext db, IPermissionChecker permissions,
+            UserManager<ApplicationUser> userManager,
             IAuditService audit, ClaimsPrincipal principal, CollaborationConnectionRegistry connections,
             PermissionCacheVersion permissionVersion) =>
         {
@@ -223,6 +224,11 @@ public static class TeamEndpoints
                 .ToListAsync();
             if (req.RoleIds.Any(id => !validRoleIds.Contains(id)))
                 return MemberAssignmentErrors.InvalidTarget();
+
+            // N16（2026-12-13）：授予後的角色權限聯集必須是操作者在這個團隊的有效權限子集。
+            // 放在「角色屬於這個團隊」之後：無效角色仍然走上面那個泛用 400，不從這裡洩漏。
+            if (!await RoleGrantGuard.CanGrantTeamRolesAsync(db, permissions, principal, teamId, req.RoleIds))
+                return ApiResults.PermissionDenied();
 
             // 到職日凍結（Q1／R6）：以**動作發起人**這次帶的時區換算，不是被加入者的、也不是 UTC。
             // 認不得的 ID 不 fallback（猜一個時區等於讓錯誤的日界線靜默生效）⇒ 400；

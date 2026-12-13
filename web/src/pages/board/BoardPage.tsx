@@ -442,7 +442,8 @@ export function BoardPage() {
           <QuickFilter value={filter} onChange={setFilter} counts={filterCounts} className="ml-2" />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {can("board.create") && (
+          {/* N15(b)：來源端需要 project.edit（後端收緊）；目標端的 board.create 由對話框檢查。 */}
+          {can("board.create") && can("project.edit") && (
             <Button variant="outline" size="sm" disabled={copyBoard.isPending} onClick={() => setCopyingOpen(true)}>
               {t("board:copy.action")}
             </Button>
@@ -493,6 +494,7 @@ export function BoardPage() {
                 list={list}
                 showArchived={showArchived}
                 canEdit={can("board.edit")}
+                canCopy={can("project.edit")}
                 canCreateCard={can("card.create")}
                 canDragList={can("board.edit")}
                 canDragCards={can("card.edit")}

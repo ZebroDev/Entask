@@ -21,11 +21,11 @@ namespace Entask.Api.Endpoints;
 /// <c>ExecuteUnauthorizedAsync</c>／<c>ExecuteInternalErrorAsync</c>，
 /// 所以「兩個入口」不會變成兩份 wire 形狀（404 只有一個入口，是因為它沒有非 IResult 的呼叫端）。
 ///
-/// **429 只有一個入口，而且刻意不補第二個**：它的唯一呼叫端是限流器的 <c>OnRejected</c>
-/// ——那是中介層，手上只有 <c>HttpContext</c>。端點永遠不會自己回 429（逾額在進 handler
-/// **之前**就被攔下），所以一個 <c>IResult</c> 版本今天不會有使用者。**沒有使用者的入口
-/// 就是沒有測試看著的形狀**：它會在下一次「順手補對稱」時長出來，而長出來的那一刻
-/// 沒人驗得到它與這個入口逐位元相同。
+/// **429 的兩個入口收斂到同一個 <c>ExecuteTooManyRequestsAsync</c>**：限流器的
+/// <c>OnRejected</c> 手上只有 <c>HttpContext</c>；2026-12-13 起 `/api/me/password` 的
+/// 失敗限流是第一個端點側使用者（<c>IResult</c>）。兩者共用同一個 body 產生點，
+/// 閘門 R25 仍恰好一處。**不要把端點那一側改成手寫 `Results.Json(..., statusCode: 429)`**
+/// ——那會同時繞過這個產生點與 R22–R24。
 ///
 /// **500 的第二個入口刻意不收 code 參數**（<see cref="WriteInternalErrorAsync"/>）：
 /// 它唯一的呼叫端是例外中介層，而那一族**只有一個碼**、訊息固定。簽章上不留位置，
@@ -39,6 +39,15 @@ public static class ApiResults
             statusCode: StatusCodes.Status404NotFound);
 
     public static IResult Unauthorized(string code) => new UnauthorizedJsonResult(code);
+
+    /// <summary>
+    /// 403 的共用 body（N16 的角色授予子集規則，2026-12-13）。與授權篩選器手寫的 403
+    /// 站點同一個 code 與訊息；403 沒有「恰好一處」的閘門，這裡只是把新站點收成一個出口。
+    /// </summary>
+    public static IResult PermissionDenied() =>
+        Results.Json(
+            new { code = ErrorCodes.PermissionDenied, message = "你沒有存取這個資源的權限" },
+            statusCode: StatusCodes.Status403Forbidden);
 
     /// <summary>
     /// 給沒有 <c>IResult</c> 可回的呼叫端（授權篩選器、<c>OnChallenge</c>）。
@@ -64,6 +73,18 @@ public static class ApiResults
     /// </summary>
     public static Task WriteTooManyRequestsAsync(HttpContext context)
         => ExecuteTooManyRequestsAsync(context);
+
+    /// <summary>
+    /// 端點側的 429 入口（2026-12-13：`/api/me/password` 的失敗限流）。
+    /// 與 <see cref="WriteTooManyRequestsAsync"/> 逐位元相同——兩者都走
+    /// <see cref="ExecuteTooManyRequestsAsync"/>。
+    /// </summary>
+    public static IResult TooManyRequests() => new TooManyRequestsJsonResult();
+
+    private sealed class TooManyRequestsJsonResult : IResult
+    {
+        public Task ExecuteAsync(HttpContext httpContext) => ExecuteTooManyRequestsAsync(httpContext);
+    }
 
     private static Task ExecuteTooManyRequestsAsync(HttpContext context)
         => Results.Json(
