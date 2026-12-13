@@ -2,8 +2,15 @@
 **/.vs
 **/bin
 **/obj
-# 上傳檔的落地目錄（storage/ 在 .gitignore，但 fly deploy 是從**工作目錄**建置的）
-**/storage
+# 上傳檔的落地目錄（.gitignore 有同名規則，但 fly deploy 是從**工作目錄**建置的）
+# ★ **不要用 `**/storage`**：Windows 上 Docker 的比對不分大小寫，`src/Entask.Api/Storage/`
+#   （原始碼，含 FileSignatures.cs）會被一起排除 ⇒ `dotnet publish` 以 CS0234 失敗
+#   （2026-12-13 實測；同一天 .gitignore 與公開匯出 excludes.txt 踩的是同型）。
+#   只排除執行期上傳的兩個子目錄（大小寫各寫一份：Windows 不分、Linux builder 分）。
+**/storage/attachments
+**/storage/avatars
+**/Storage/attachments
+**/Storage/avatars
 web/node_modules
 web/dist
 .superpowers

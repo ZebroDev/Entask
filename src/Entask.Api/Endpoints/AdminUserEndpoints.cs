@@ -322,8 +322,13 @@ public static class AdminUserEndpoints
 
     /// <summary>
     /// 「目標使用者不存在」不是 404——這個 repo **沒有** `ErrorCodes.NotFound`，也沒有
-    /// `user.notFound`（2026-10-07 實查）。既有的形狀是 400 ＋ `RequestInvalid` ＋
-    /// 「使用者不存在」（`TeamEndpoints.cs:185`），照它寫。
+    /// `user.notFound`（2026-10-07 實查）。形狀是 400 ＋ `RequestInvalid` ＋「使用者不存在」。
+    ///
+    /// ★ **具名訊息只留在 admin 端點**（2026-12-13 改寫）：成員指派的非 admin 路徑
+    /// （`TeamEndpoints`／`ProjectEndpoints`）已由 M2 收斂成通用訊息；本群組是 admin-only
+    /// （`RequireAdminAsync`），admin 本來就能列出全目錄使用者 ⇒ 對它回具名訊息不構成
+    /// 列舉面。原本這裡以 `TeamEndpoints.cs:185` 的先例說明形狀，那條先例已被 M2 改掉、
+    /// 引用失效。
     ///
     /// **不是 `MapAdminUserEndpoints` 裡的區域函式**（計畫原本的形狀）：Task 4 的兩條路由
     /// 都是唯讀、一次都用不到它，而區域函式沒被用到會產生 `CS8321`（實測：`dotnet build`

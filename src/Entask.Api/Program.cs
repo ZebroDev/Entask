@@ -471,8 +471,11 @@ app.MapProjectCards();
 app.MapSearch();
 app.MapUserWork();
 app.MapNotifications();
-// M8（2026-12-13）：hub 的 `POST /negotiate` 是匿名可達的協商入口，每次都會建立連線狀態。
-// 掛 per-IP 桶（預設 600／分）壓住重連風暴與匿名探測；長連線本身只算一次請求。
+// M8（2026-12-13）：hub 的協商入口（`POST /negotiate`）每次都會建立連線協商狀態；伺服器
+// 重啟後整間公司的 client 會同時重連。掛 per-IP 桶（預設 600／分）壓住重連風暴；長連線
+// 本身只算一次請求。★ 它**只涵蓋已認證的請求**：hub 帶 `[Authorize]`，且
+// `UseAuthorization()` 在 `UseRateLimiter()` 之前 ⇒ 匿名請求在授權層就 401，不進這個桶
+// （複閱，2026-12-13；不要把「匿名探測」當成它的效果）。
 app.MapHub<Entask.Api.Hubs.CollaborationHub>("/hubs/collaboration")
     .RequireRateLimiting(AuthRateLimitPolicy.SignalRName);
 

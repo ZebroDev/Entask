@@ -14,14 +14,15 @@ Entask 附一份 `docker-compose.yml`，它會建置應用程式映像，並讓�
 
 **它是什麼。** 兩個容器。`db` 執行 PostgreSQL，資料目錄掛在一個具名磁碟區上。`app` 由
 `Dockerfile.fly` 建置：它編譯 React SPA、發佈 .NET API，並用同一個 HTTP 埠同時供應兩者
-（容器內是 `8080`，主機上是 `APP_PORT`，預設 `8080`）。瀏覽器和 API 同源，所以沒有任何
-需要為主機名稱設定的事情。
+（容器內是 `8080`，主機上是 `APP_PORT`，預設 `8080`，且只發佈在 `127.0.0.1`）。瀏覽器和
+API 同源，所以沒有任何需要為主機名稱設定的事情。
 
 **它不是什麼。** 它是試用級的部署。特別是它沒有以下任何一項：
 
-- **沒有 TLS。** 應用程式講的是純 HTTP。API 沒有 HTTPS 重導、也沒有 HSTS，反向代理也不在
-  這套 stack 裡。只要流量離開你的機器、或經過你不控制的網路，你就必須自己在前端放一台
-  TLS 終結器（第 7 節）。**TLS 與憑證完全是你的事，不是這份 runbook 的事。**
+- **TLS 是選項、不是預設。** app 埠只發佈在 `127.0.0.1`，所以預設的 stack 從其他機器連不到。
+  要對外開放，請疊內附的 Caddy override——公開網域自動簽憑證，或區網用本機 CA（第 3.1 節）
+  ——或自己在前端放 TLS 終結器（第 7 節）。API 沒有 HTTP→HTTPS 重導；HSTS 只在 HTTPS
+  回應上送。
 - **沒有自動備份。** 第 5 節示範手動指令。
 - **沒有監控、告警或日誌轉送。** 容器日誌交給 Docker 的 log driver。
 - **沒有高可用性。** 一個資料庫、一個應用程式實例，沒有 replica、沒有 failover。
@@ -37,8 +38,9 @@ Entask 附一份 `docker-compose.yml`，它會建置應用程式映像，並讓�
   不是舊的 `docker-compose` 執行檔。用 `docker compose version` 確認。這套 stack 在
   Docker Engine 29.7.2 與 Compose v5.5.1 上測過；任何夠新的、帶 Compose v2 的 Engine
   行為應該相同。
-- **主機上一個空閒的 TCP 埠**，`APP_PORT`，預設 `8080`。只有 `app` 服務發佈埠；`db` 服務
-  不發佈任何埠，只能從 compose 網路內部連到。
+- **主機上一個空閒的 TCP 埠**，`APP_PORT`，預設 `8080`，只發佈在 `127.0.0.1`。預設 stack
+  裡只有 `app` 服務發佈埠；`db` 服務不發佈任何埠，只能從 compose 網路內部連到。TLS
+  override 另外為 Caddy 發佈 TCP 80／443（與 UDP 443，供 HTTP/3）。
 - **映像。** `db` 執行 `postgres:18-alpine`，PostgreSQL 18，撰寫當下是 18.6。compose 檔以
   tag（而非 digest）釘住 PostgreSQL 的 major 版本，所以你拿到的是當前的 18.x。`app` 映像
   不從任何地方拉取：它在本機由 `Dockerfile.fly` 建置，該檔使用 `node:22-alpine`、
@@ -79,6 +81,59 @@ curl http://localhost:8080/api/health
 健康才啟動，所以 `docker compose ps` 兩邊都 `healthy` 就是機器的答案；而誠實的
 「它起來了」測試仍然是上面的 `curl`。
 
+### 3.1 用內附的 Caddy 開 TLS（只要不是只給本機用，就建議這樣做）
+
+app 埠只發佈在 `127.0.0.1`。要讓其他機器連得到，疊上兩個 Caddy override 之一——公開網域
+（Let's Encrypt 自動簽發），或區網用 Caddy 的本機 CA：
+
+```bash
+# 公開網域：先在 .env 設 ENTASK_DOMAIN=entask.example.com；DNS 要指向這台主機，
+# 且 TCP 80／443 要能從網際網路進來。
+docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+
+# 區網／沒有公開網域：在 .env 設 ENTASK_HOST=192.168.1.10（IP 或區網主機名）。
+docker compose -f docker-compose.yml -f docker-compose.tls-internal.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.tls-internal.yml cp \
+    caddy:/data/caddy/pki/authorities/local/root.crt ./entask-ca.crt   # 匯入你的裝置
+```
+
+兩個 override 都把兩件事**用設定**釘住，不靠文件：
+
+- **app 埠維持在 `127.0.0.1`。** `ports: !override` 取代 base 的埠清單，所以就算 `.env` 寫
+  `APP_BIND_IP=0.0.0.0`，用了 override 也展不開。Caddy 走 compose 網路（`app:8080`）。
+- **Caddy 是唯一的轉送標頭對端**（`ForwardedHeaders__TrustAllProxies=true`；app 只綁
+  loopback，所以安全）。Caddy 是**覆寫** `X-Forwarded-For`／`X-Forwarded-Proto`
+  （`deploy/caddy/` 的 `header_up`），不是附加，所以偽造的標頭選不了 auth 限流分區、也進不了
+  記錄的 token 位址。
+
+模式說明：
+
+- **網域模式**自動申請與續期憑證，`caddy_data` 磁碟區讓重建容器不會重新申請。Caddy 原生轉發
+  `/hubs/collaboration` 的 WebSocket upgrade，不需要額外設定。
+- **內網模式**用 Caddy 本機 CA 簽發；裝置匯入 `root.crt` 之前會看到憑證警告。這個模式**刻意
+  拿掉 HSTS**——把不被信任的憑證釘住，會讓一次性的警告變成整站鎖死。要 HSTS 請用網域模式。
+- 容器內的埠仍是 `8080`。從邊緣檢查：`curl https://<host>/api/health`（內網模式加 `-k`）。
+- 主機的 TCP 80／443 已被占用時，設 `TLS_HTTP_PORT`／`TLS_HTTPS_PORT`；容器內的埠不變。
+  **網域模式在這兩個埠被改掉時簽不出憑證**：Let's Encrypt 從真正的埠驗證（HTTP-01 走 80、
+  TLS-ALPN-01 走 443）。改埠只適合本機檢查或內網模式；公開網域請保留 80／443，或改用 DNS
+  challenge。本機檢查時直接開對應的 HTTPS 埠——HTTP 埠固定轉到 `https://<host>` 的 443，
+  與 `TLS_HTTPS_PORT` 無關。
+- **Docker Desktop（Windows／macOS）不會保留客戶端 IP。** 發佈埠被 Docker Desktop 做 NAT，
+  Caddy（連帶 app）看到的是它的閘道位址——例如 `172.20.0.1`——不管來源是區網哪一台。
+  app 的 per-IP auth 限流因此變成同一個共享桶。這是 Docker Desktop 的行為、不是 app 設定；
+  需要逐客戶端 IP 時，請用 Linux 主機上的 Docker（或 Docker Desktop 的 mirrored networking
+  模式，若可用）。
+
+repo 附兩支驗收檢查：app 埠只綁 loopback（含從區網位址連線失敗），以及偽造的
+`X-Forwarded-For` 到不了 app。對一個跑起來的 stack 執行：
+
+```powershell
+# 網域模式；內網模式另加 -ComposeOverride docker-compose.tls-internal.yml -Insecure。
+# 可省略 -AdminPassword：腳本會從 ./.env 讀 ADMIN_PASSWORD。
+powershell -NoProfile -File tools/acceptance/tls-smoke.ps1 `
+    -BaseUrl https://entask.example.com
+```
+
 ## 4. 三個必填值
 
 把 `.env.example` 複製成 `.env`，填入三個必填值。其餘都有預設值，可以不管。`.env` 是
@@ -90,7 +145,9 @@ gitignored 的，永遠不要 commit 它，並在安全的地方留一份自己�
 | `JWT_SECRET` | access token 的簽章密鑰。 | `openssl rand -hex 32`（32 bytes／256 bits，必填） | 空值：compose 拒絕啟動（第 8 節第 1 項）。少於 32 bytes：會在執行期簽發或驗證 token 時被拒絕——HS256 要求至少 256 bits 的金鑰，而 app 不會在啟動時檢查金鑰。 |
 | `ADMIN_PASSWORD` | 第一次開機時建立的管理員帳號密碼。至少 8 個字元，且至少含一個大寫字母、一個小寫字母、一個數字與一個非英數字元（`src/Entask.Api/Program.cs` 只覆寫長度下限；其餘四條規則是 ASP.NET Core Identity 的預設）。 | 任何符合那些規則的值，或產生一個 | 空值：compose 拒絕啟動（第 8 節第 1 項），而且沒有任何帳號可以登入。被身分原則拒絕：app 啟動失敗、容器重啟，`docker compose logs app` 會指出拒絕它的那條規則。之後改它沒有效果——見第 8 節第 1 項。 |
 
-你可能會在意的兩個選填值是 `ADMIN_USERNAME`（預設 `admin`）與 `APP_PORT`（預設 `8080`）。
+你可能會在意的選填值是 `ADMIN_USERNAME`（預設 `admin`）、`APP_PORT`（預設 `8080`）、
+`APP_BIND_IP`（預設 `127.0.0.1`），以及第 3.1 節說明的兩個 TLS 模式值 `ENTASK_DOMAIN` 與
+`ENTASK_HOST`。
 
 必填值缺失或為空時，Compose 會在跑起任何東西之前就拒絕啟動，並指名它缺哪個變數，
 確切訊息在第 8 節第 1 項。
@@ -159,6 +216,10 @@ docker compose up -d --build
 `docker compose ps` 顯示 `Up`，而你跑的還是舊程式碼。這是最常見被這套 stack 騙到的
 方式，見第 8 節第 4 項。
 
+**主機埠現在只綁 loopback。** v1.0.12 以前的版本把所有介面都發佈出去。如果你從其他機器連
+這套 stack、又沒有用內附的 Caddy，請在 `.env` 設 `APP_BIND_IP=0.0.0.0`——或更好的做法是
+改用第 3.1 節。少了這個調整，升級看起來會像「網站突然不回應」，而兩個容器都健康。
+
 資料庫 migration 在應用程式啟動時自動執行：API 開始服務之前會先套用 EF Core migration
 （`src/Entask.Api/Program.cs`）。沒有另外的 migration 步驟，也沒有任何要對資料庫手動跑的
 東西。Migration 只會往前走，回到舊 commit 不會撤銷 schema 變更。
@@ -168,7 +229,9 @@ docker compose up -d --build
 
 ## 7. 放在你自己的反向代理後面
 
-這套 stack 只發佈一個 HTTP 埠。在你的代理上終結 TLS，然後轉發給它。
+這套 stack 發佈一個 HTTP 埠，預設在 `127.0.0.1`。用內附的 Caddy（第 3.1 節），或在你自己的
+代理上終結 TLS、再轉發給那個埠。代理跑在別的主機時，要把 `APP_BIND_IP` 設成 `0.0.0.0` 才
+連得到——動手之前先讀下面的轉送標頭說明。
 
 **維持單一 origin。** SPA、API 與協作 hub 都由同一台主機、同一個埠供應：前端用相對 URL
 呼叫 `/api/...` 與 `/hubs/collaboration`（`web/src/lib/api.ts`、`web/src/lib/collaboration.ts`），
@@ -279,7 +342,7 @@ PostgreSQL 18 entrypoint 會拒絕啟動，並印出它認為沒被用到的掛�
 如果 `APP_PORT` 與主機上的其他東西相撞，`docker compose up -d` 失敗，Docker daemon 回報：
 
 ```
-Bind for 0.0.0.0:8080 failed: port is already allocated
+Bind for 127.0.0.1:8080 failed: port is already allocated
 ```
 
 在 `.env` 裡換一個 `APP_PORT` 再跑 `docker compose up -d`。stack 裡沒有其他東西要改；
@@ -292,6 +355,21 @@ Bind for 0.0.0.0:8080 failed: port is already allocated
 `docker compose up -d --build`。如果不確定執行中的容器有沒有你的變更，重建並看建置輸出：
 不是 `CACHED` 的步驟就是反映你變更的步驟，而全部 `CACHED` 的建置代表映像已經和工作樹
 裡的檔案一致。
+
+**5. Caddy 簽不出憑證（網域模式）。**
+
+Let's Encrypt 要從公網驗證。`docker compose logs caddy` 會指出失敗的是哪一種 challenge；
+常見原因是 DNS 沒指向這台主機、TCP 80／443 被防火牆或別的行程擋住、主機埠被改掉
+（`TLS_HTTP_PORT`／`TLS_HTTPS_PORT`——HTTP-01 與 TLS-ALPN-01 要真的 80／443），或網域在
+DNS 傳播完成前就送出申請。Caddy 會退避重試；修好原因後重啟 `caddy` 服務。簽出來的憑證與帳號金鑰都在
+`caddy_data` 磁碟區裡——不要隨手刪掉；反覆驗證失敗可能撞上 Let's Encrypt 的速率限制。
+
+**6. 瀏覽器不信任憑證（內網模式）。**
+
+內網模式用 Caddy 的本機 CA。把匯出的 `root.crt` 匯入每台裝置的信任庫（OS 與瀏覽器），
+或是在試用部署裡一直點過警告頁。這個模式**刻意拿掉 HSTS**：否則 app 會對一張瀏覽器不信任的
+憑證送出 `Strict-Transport-Security`，而被釘住的 host 連一次性的例外都不給。網域模式保留
+HSTS。
 
 ## 9. 授權與你的義務
 

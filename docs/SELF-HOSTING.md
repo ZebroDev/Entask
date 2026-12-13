@@ -15,15 +15,17 @@ Every command below is run from the repository root — the directory that conta
 
 **What it is.** Two containers. `db` runs PostgreSQL with a named volume for its data directory.
 `app` is built from `Dockerfile.fly`: it compiles the React SPA, publishes the .NET API, and serves
-both from a single HTTP port (`8080` inside the container, `APP_PORT` on the host, default `8080`).
-The browser and the API are the same origin, so there is nothing to configure for hostnames.
+both from a single HTTP port (`8080` inside the container, `APP_PORT` on the host, default `8080`,
+published on `127.0.0.1` only). The browser and the API are the same origin, so there is nothing to
+configure for hostnames.
 
 **What it is not.** It is a trial-grade deployment. In particular it has none of the following:
 
-- **No TLS.** The application speaks plain HTTP. There is no HTTPS redirection and no HSTS in the
-  API, and the reverse proxy is not part of this stack. If the traffic leaves your machine or
-  crosses a network you do not control, you must put your own TLS terminator in front of it
-  (section 7). **TLS and certificates are entirely your business, not this runbook's.**
+- **TLS is optional, not on by default.** The app port is published on `127.0.0.1` only, so the
+  default stack is not reachable from other machines. To expose it, use the bundled Caddy override
+  — automatic certificates for a public domain, or a local CA on a LAN (section 3.1) — or put your
+  own TLS terminator in front (section 7). The API does not redirect HTTP to HTTPS; HSTS is
+  emitted on HTTPS responses only.
 - **No automated backups.** Section 5 shows the manual commands.
 - **No monitoring, alerting, or log shipping.** Container logs go to the Docker log driver.
 - **No high availability.** One database, one application instance, no replicas, no failover.
@@ -42,8 +44,10 @@ it.
   form), not the old `docker-compose` binary. Confirm with `docker compose version`. This stack was
   tested on Docker Engine 29.7.2 with Compose v5.5.1; any reasonably current Engine with Compose v2
   should behave the same.
-- **One free TCP port on the host**, `APP_PORT`, default `8080`. Only the `app` service publishes a
-  port; the `db` service publishes none and is reachable only from inside the compose network.
+- **One free TCP port on the host**, `APP_PORT`, default `8080`, published on `127.0.0.1` only.
+  Only the `app` service publishes a port in the default stack; the `db` service publishes none
+  and is reachable only from inside the compose network. The TLS overrides additionally publish
+  TCP 80 and 443 (and UDP 443 for HTTP/3) for Caddy.
 - **The images.** `db` runs `postgres:18-alpine` — PostgreSQL 18, 18.6 at the time of writing. The
   compose file pins the PostgreSQL major version by tag, not by digest, so you get the current 18.x.
   The `app` image is not pulled from anywhere: it is built locally from `Dockerfile.fly`, which uses
@@ -86,6 +90,65 @@ author's machine on 2026-10-05, uncontended:
 waits for `db` to be healthy before it starts, so `docker compose ps` showing both `healthy` is the
 machine's answer; the honest "it is up" test is still the `curl` above.
 
+### 3.1 TLS with the bundled Caddy (recommended for anything beyond localhost)
+
+The app port is published on `127.0.0.1` only. To let other machines connect, add one of the two
+Caddy overrides — a public domain with automatic Let's Encrypt certificates, or Caddy's local CA
+on a LAN:
+
+```bash
+# Public domain. Put ENTASK_DOMAIN=entask.example.com in .env first; DNS must point at this
+# host and TCP 80/443 must be reachable from the internet.
+docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+
+# LAN / no public domain. Put ENTASK_HOST=192.168.1.10 (an IP or a LAN hostname) in .env.
+docker compose -f docker-compose.yml -f docker-compose.tls-internal.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.tls-internal.yml cp \
+    caddy:/data/caddy/pki/authorities/local/root.crt ./entask-ca.crt   # import this on your devices
+```
+
+Both overrides enforce two things in configuration, not in documentation:
+
+- **The app port stays on `127.0.0.1`.** `ports: !override` replaces the base port list, so
+  `APP_BIND_IP=0.0.0.0` in `.env` cannot widen it while an override is in use. Caddy reaches the
+  app over the compose network (`app:8080`).
+- **Caddy is the only forwarded-headers peer** (`ForwardedHeaders__TrustAllProxies=true`, safe
+  because the app is loopback-only). Caddy overwrites `X-Forwarded-For` and `X-Forwarded-Proto`
+  (`header_up` in `deploy/caddy/`) instead of appending to them, so a forged client header cannot
+  choose the auth rate-limit partition or the recorded token address.
+
+Mode notes:
+
+- **Domain mode** obtains and renews certificates automatically, and the `caddy_data` volume keeps
+  them across container rebuilds. Caddy forwards the WebSocket upgrade on `/hubs/collaboration`
+  without extra configuration.
+- **Internal mode** serves a certificate from Caddy's local CA; devices show a warning until you
+  import `root.crt`. HSTS is stripped in this mode on purpose — pinning an untrusted certificate
+  would turn a one-time warning into a lockout. Use domain mode when you want HSTS.
+- The container port stays `8080`. Check through the edge with
+  `curl https://<host>/api/health` (add `-k` in internal mode).
+- If TCP 80/443 are already taken on the host, set `TLS_HTTP_PORT` / `TLS_HTTPS_PORT`; the
+  container ports do not change. **Domain mode cannot obtain a certificate while those are
+  remapped**: Let's Encrypt validates over the real ports (HTTP-01 on 80, TLS-ALPN-01 on 443).
+  Remapping is for local checks or internal mode; for a public domain either keep 80/443 or
+  configure a DNS challenge. For a local check, open the mapped HTTPS port directly — the HTTP
+  port always redirects to `https://<host>` on port 443, regardless of `TLS_HTTPS_PORT`.
+- **Docker Desktop (Windows/macOS) does not preserve client IPs.** Published ports are NATed by
+  Docker Desktop, so Caddy (and therefore the app) sees its gateway address — e.g. `172.20.0.1` —
+  for every LAN client. The app's per-IP auth rate limits then share one bucket. This is a
+  Docker Desktop behaviour, not an app setting; use Docker on a Linux host (or Docker Desktop's
+  mirrored networking mode, where available) when per-client IPs matter.
+
+Two acceptance checks ship with the repo: the app port is loopback-only (including from the LAN
+address), and a forged `X-Forwarded-For` does not reach the app. Run them against a live stack:
+
+```powershell
+# Domain mode; internal mode adds -ComposeOverride docker-compose.tls-internal.yml -Insecure.
+# -AdminPassword may be omitted: the script then reads ADMIN_PASSWORD from ./.env.
+powershell -NoProfile -File tools/acceptance/tls-smoke.ps1 `
+    -BaseUrl https://entask.example.com
+```
+
 ## 4. The three values
 
 Copy `.env.example` to `.env` and fill in the three required values. The rest have defaults and can
@@ -97,8 +160,9 @@ be left alone. `.env` is gitignored — never commit it, and keep your own copy 
 | `JWT_SECRET` | Signing key for the access tokens. | `openssl rand -hex 32` (32 bytes / 256 bits — required) | Empty: compose refuses to start (section 8, item 1). Shorter than 32 bytes: rejected at runtime when tokens are signed or validated — HS256 requires a key of at least 256 bits, and the app does not check the key at startup. |
 | `ADMIN_PASSWORD` | Password of the admin account created on first boot. At least 8 characters, including at least one uppercase letter, one lowercase letter, one digit and one non-alphanumeric character (`src/Entask.Api/Program.cs` overrides only the length minimum; the other four rules are ASP.NET Core Identity's defaults). | anything that meets those rules, or a generated one | Empty: compose refuses to start (section 8, item 1), and no account exists to log in with. Rejected by the identity policy: the app fails at startup, the container restarts, and `docker compose logs app` names the rule that rejected it. Changing it later has no effect — see section 8, item 1. |
 
-The two optional values you may care about are `ADMIN_USERNAME` (default `admin`) and `APP_PORT`
-(default `8080`).
+The optional values you may care about are `ADMIN_USERNAME` (default `admin`), `APP_PORT`
+(default `8080`), `APP_BIND_IP` (default `127.0.0.1`), and the two TLS-mode values `ENTASK_DOMAIN`
+and `ENTASK_HOST` described in section 3.1.
 
 When a required value is missing or empty, Compose refuses to start before anything runs and names
 the variable it is missing — the exact message is in section 8, item 1.
@@ -171,6 +235,11 @@ docker compose up -d --build
 on the machine: the container restarts, `docker compose ps` shows it `Up`, and you are still running
 the old code. This is the most common way to be fooled by this stack — see section 8, item 4.
 
+**The host port is loopback-only now.** Releases up to v1.0.12 published the app port on every
+interface. If you reach the stack from another machine and do not use the bundled Caddy, set
+`APP_BIND_IP=0.0.0.0` in `.env` — or better, adopt section 3.1. Without that change the upgrade
+looks like "the site stopped answering" while both containers are healthy.
+
 Database migrations run automatically at application startup: the API applies the EF Core migrations
 before it starts serving (`src/Entask.Api/Program.cs`). There is no separate migration step, and
 there is nothing to run against the database by hand. Migrations only move forward — going back to
@@ -182,7 +251,10 @@ changed, seconds when every step is `CACHED`.
 
 ## 7. Behind your own reverse proxy
 
-The stack publishes exactly one HTTP port. Terminate TLS at your proxy and forward to it.
+The stack publishes one HTTP port, on `127.0.0.1` by default. Either use the bundled Caddy
+(section 3.1) or terminate TLS at your own proxy and forward to that port. If your proxy runs on
+another host, set `APP_BIND_IP=0.0.0.0` so the port is reachable — and read the forwarded-headers
+notes below before you do.
 
 **Keep one origin.** The SPA, the API and the collaboration hub are all served from the same host
 and port: the front end calls `/api/...` and `/hubs/collaboration` on relative URLs
@@ -306,7 +378,7 @@ If `APP_PORT` collides with something else on the host, `docker compose up -d` f
 daemon reports:
 
 ```
-Bind for 0.0.0.0:8080 failed: port is already allocated
+Bind for 127.0.0.1:8080 failed: port is already allocated
 ```
 
 Set a different `APP_PORT` in `.env` and run `docker compose up -d` again. Nothing else in the
@@ -320,6 +392,24 @@ the running system. Always `docker compose up -d --build` after changing the sou
 sure whether the running container has your change, rebuild and watch the build output: steps that
 are not `CACHED` are the ones that reflect your change, and a build where everything is `CACHED`
 means the image is already up to date with the files in the working tree.
+
+**5. Caddy cannot obtain a certificate (domain mode).**
+
+Let's Encrypt validates over the public internet. `docker compose logs caddy` names the failing
+challenge; the usual causes are DNS not pointing at this host, TCP 80/443 blocked by a firewall or
+another process, the host ports remapped (`TLS_HTTP_PORT` / `TLS_HTTPS_PORT` — HTTP-01 and
+TLS-ALPN-01 need the real 80/443), or the domain being requested before DNS propagates. Caddy retries with backoff;
+fix the cause and restart the `caddy` service. The issued certificate and the account key live in
+the `caddy_data` volume — do not delete it casually; repeated failed validation can hit Let's
+Encrypt rate limits.
+
+**6. The browser does not trust the certificate (internal mode).**
+
+Internal mode uses Caddy's local CA. Import the exported `root.crt` into the trust store of each
+device (OS and browser), or keep clicking through the warning for a trial deployment. HSTS is
+stripped in this mode on purpose: the app would otherwise send `Strict-Transport-Security` for a
+certificate the browser does not trust, and a pinned host refuses the one-time exception. Domain
+mode keeps HSTS.
 
 ## 9. License and your obligations
 

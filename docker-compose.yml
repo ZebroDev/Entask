@@ -38,9 +38,14 @@ services:
       Storage__AttachmentsPath: /app/storage/attachments
       Storage__AvatarsPath: /app/storage/avatars
     volumes: [storage:/app/storage]
-    # 這個 compose 只提供 HTTP（沒有 TLS）。不要把這個埠直接暴露到網際網路；
-    # 請在前面放 TLS 終結代理，見 docs/SELF-HOSTING.md 第 7 節。
-    ports: ["${APP_PORT:-8080}:8080"]
+    # 這個 compose 只提供 HTTP。H3（2026-12-13）起**預設只綁 loopback**——純 HTTP 不再
+    # 預設暴露到區網／網際網路。要讓別的機器連得到，二選一：
+    #   ① 疊 TLS 終端（推薦）：docker-compose.tls.yml（公開網域）或
+    #      docker-compose.tls-internal.yml（內網自簽）；app 只會被 Caddy 透過 compose
+    #      網路存取，主機埠維持 loopback。
+    #   ② 真的要在前面放自己的 TLS proxy：設 APP_BIND_IP=0.0.0.0，見
+    #      docs/SELF-HOSTING.md 第 7 節。
+    ports: ["${APP_BIND_IP:-127.0.0.1}:${APP_PORT:-8080}:8080"]
     # 與 Dockerfile 的 HEALTHCHECK 同形：探針問的是「服務能不能回應」，不是「埠開著沒有」
     # ——`/api/health` 回 200 才算過。curl 由映像提供（Dockerfile.fly 有裝）。
     healthcheck:

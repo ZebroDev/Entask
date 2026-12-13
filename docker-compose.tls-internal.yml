@@ -1,0 +1,36 @@
+# H3（2026-12-13）：TLS 終端（內網／沒有公開網域，Caddy 自建 CA）。
+#
+# 用法：docker compose -f docker-compose.yml -f docker-compose.tls-internal.yml up -d --build
+# 必填：.env 的 ENTASK_HOST（IP 或區網主機名）。
+# 裝置要匯入 Caddy 的 root.crt 才不會有憑證警告（指令見 docs/SELF-HOSTING.md）。
+# 有公開網域時請用 docker-compose.tls.yml（Let's Encrypt 自動簽發）。
+
+services:
+  app:
+    # 同 docker-compose.tls.yml：`!override` 強制 loopback，信任前提由設定保證。
+    ports: !override
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    environment:
+      ForwardedHeaders__TrustAllProxies: "true"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_started
+    environment:
+      ENTASK_HOST: ${ENTASK_HOST:?在 .env 設定 ENTASK_HOST（這台主機的 IP 或區網主機名）}
+    # 主機埠可調：80／443 被占用時改用 TLS_HTTP_PORT／TLS_HTTPS_PORT。
+    ports:
+      - "${TLS_HTTP_PORT:-80}:80"
+      - "${TLS_HTTPS_PORT:-443}:443"
+      - "${TLS_HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ./deploy/caddy/Caddyfile.internal:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

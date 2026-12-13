@@ -1,7 +1,7 @@
 {
   "name": "entask-web",
   "private": true,
-  "version": "1.0.12",
+  "version": "1.0.13",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -18,6 +18,7 @@
     "check:error-messages": "node scripts/check-error-messages.mjs",
     "check:message-values": "node scripts/check-message-values.mjs",
     "check:doc-budget": "node scripts/check-doc-budget.mjs",
+    "check:ignore-safety": "node scripts/check-ignore-safety.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

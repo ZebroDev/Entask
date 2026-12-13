@@ -1,0 +1,22 @@
+{
+	# 瀏覽器連 IP 字面值時不送 SNI（RFC 6066 只允許主機名）⇒ 不指定 default_sni 的話
+	# Caddy 會拿連線的本地位址（容器 IP，如 172.20.0.4）去選憑證，回
+	# 「no certificate available」讓 TLS 握手失敗。ENTASK_HOST 是 IP 時這是必要的。
+	default_sni {$ENTASK_HOST}
+}
+
+{$ENTASK_HOST} {
+	# 自建 CA：第一次連線會有憑證警告，除非裝置先匯入 root.crt
+	# （指令見 docs/SELF-HOSTING.md 的 TLS 一節）。
+	tls internal
+	encode zstd gzip
+
+	reverse_proxy app:8080 {
+		# 自建 CA 尚未被信任時，HSTS 會把「一次憑證警告」變成「之後連 HTTP 都進不去」的
+		# 鎖定（瀏覽器把 host 釘在 HTTPS、且不給例外）。internal 模式拿掉 HSTS；
+		# 要 HSTS 請用公開網域模式（docker-compose.tls.yml）。
+		header_down -Strict-Transport-Security
+		header_up X-Forwarded-For {client_ip}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

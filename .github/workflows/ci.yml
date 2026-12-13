@@ -5,6 +5,11 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  # M9（2026-12-13）：每週排程跑一次。依賴的漏洞公告會在**沒有新 commit** 時出現，
+  # 只在 push／PR 觸發的話，掃描永遠等不到那一天；排程也順帶驗證「一段時間沒動的
+  # 樹仍然編得過、測試仍然綠」。排程只會對預設分支生效。
+  schedule:
+    - cron: '0 3 * * 1'
 
 # 最小權限：三個 job 都只需要讀取原始碼。CodeQL 的 actions/missing-workflow-permissions
 # 在此之前對三個 job 各開一條（2026-10-16 解掉）。
@@ -176,6 +181,13 @@ jobs:
     - name: Check query filter exceptions
       working-directory: ./web
       run: npm run check:query-filters
+
+    # 忽略規則把原始碼一起排除過三次（.gitignore／匯出 excludes.txt／.dockerignore；
+    # 第三次在 Windows 上不分大小寫）。這道閘門對 tracked `src/**/*.cs` 檢查三個規則集，
+    # 比 Linux 的 dockerignore 更嚴（大小寫不敏感），matcher 壞掉會紅而不是靜默全綠。
+    - name: Check ignore safety (source not excluded by ignore rules)
+      working-directory: ./web
+      run: npm run check:ignore-safety
 
     # 前端只有一個錯誤出口 `apiErrorMessage(error, fallback)`：直接讀 `error.message` 拿到的是
     # axios 的傳輸層字串，不是伺服器說的話。另一條是巢狀 `t()`：i18next-parser 抽不到內層，

@@ -1,0 +1,48 @@
+# H3（2026-12-13）：TLS 終端（公開網域、Let's Encrypt 自動簽發）。
+#
+# 用法：docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+# 必填：.env 的 ENTASK_DOMAIN（DNS 指向這台主機；80／443 要能從網際網路進來）。
+#
+# 內網／沒有網域時改用 docker-compose.tls-internal.yml（Caddy 自建 CA）。
+
+services:
+  app:
+    # 信任前提由設定保證，不靠使用者的 .env：`!override` 取代 base 的埠清單，app 一律
+    # 只綁 loopback——即使 APP_BIND_IP=0.0.0.0，主機上也只聽得到 127.0.0.1。
+    # Caddy 走 compose 網路 `app:8080`，不受主機埠綁定影響。
+    ports: !override
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    environment:
+      # 只信任 Caddy。ForwardedHeaders 的清單是「信任任何 peer」，而這裡 app 的
+      # 唯一可達路徑就是 loopback ＋ compose 網路（db 與 caddy 兩個容器）。
+      # ★ 沒有這一格，X-Forwarded-Proto 不被信任 ⇒ HSTS 不生效；X-Forwarded-For
+      #   不還原 ⇒ 所有 client 共用 Caddy 一個限流桶（登入 120／分 全站共享）。
+      # X-Forwarded-For／Proto 由 Caddyfile **明確覆寫**（header_up），偽造值到不了 app。
+      ForwardedHeaders__TrustAllProxies: "true"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      # service_started 而非 service_healthy：app 的 healthcheck 要等遷移與 seed
+      # （會走網路到 DB）跑完；Caddy 先起來、對上游暫時回 502，比整條鏈一起等健康
+      # 更不容易卡住，也讓 Caddy 的錯誤留在自己的日誌裡。
+      app:
+        condition: service_started
+    environment:
+      ENTASK_DOMAIN: ${ENTASK_DOMAIN:?在 .env 設定 ENTASK_DOMAIN（指向這台主機的公開網域）}
+    # 主機埠可調：80／443 被占用時（例如本機的 Tailscale 佔著 443）改用 TLS_HTTP_PORT／
+    # TLS_HTTPS_PORT；Caddy 容器內仍固定聽 80／443。
+    ports:
+      - "${TLS_HTTP_PORT:-80}:80"
+      - "${TLS_HTTPS_PORT:-443}:443"
+      - "${TLS_HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ./deploy/caddy/Caddyfile.domain:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  # 憑證與帳號金鑰都在 caddy_data：重建容器不會重新申請（Let's Encrypt 有速率限制）。
+  caddy_data:
+  caddy_config:

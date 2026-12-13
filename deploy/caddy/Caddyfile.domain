@@ -1,0 +1,10 @@
+{$ENTASK_DOMAIN} {
+	encode zstd gzip
+
+	reverse_proxy app:8080 {
+		# 明確覆寫，不用 Caddy 對 X-Forwarded-For 的「附加」預設：帶偽造標頭的請求，
+		# 上游看到的永遠是 Caddy 眼裡的真實 peer。
+		header_up X-Forwarded-For {client_ip}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

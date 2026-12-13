@@ -6,6 +6,29 @@ Entask 所有值得注意的變更都記錄在本檔。
 格式以 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 為基礎，
 且本專案遵循[語意化版本](https://semver.org/spec/v2.0.0.html)。
 
+## [1.0.13] - 2026-12-13
+
+### 安全性
+
+- 內附的 compose stack 只把應用程式埠發佈在 `127.0.0.1`。要對外開放時才設 `APP_BIND_IP=0.0.0.0`。
+- 選用的 TLS override 會在 app 前面跑 Caddy：`docker-compose.tls.yml` 對公開網域自動簽發 HTTPS，`docker-compose.tls-internal.yml` 在區網使用 Caddy 的本機 CA。兩者都把應用程式埠強制改回 loopback，並讓 Caddy 成為唯一被信任的轉送標頭對端；`X-Forwarded-For` 與 `X-Forwarded-Proto` 在邊緣被覆寫，而不是附加。
+- 內網 CA 模式會移除 HSTS，避免不受信任的憑證把主機釘住、讓瀏覽器再也進不了站台。
+- 公開 CI 流程新增每週排程，依賴漏洞公告不必等下一次 push 才會被掃到。Dependabot 版本更新已為 NuGet、npm 與 GitHub Actions 設定。
+
+### 變更
+
+- 應用程式埠改為只綁 loopback。若你的部署是從其他機器直接連純 HTTP 埠，升級後要設 `APP_BIND_IP=0.0.0.0`，或改用其中一個 TLS override；見 `docs/SELF-HOSTING.md`。
+
+### 修正
+
+- `ENTASK_HOST` 是 IP 位址時，內網 TLS 模式可以正常連線。瀏覽器連 IP 字面值不送 SNI，Caddy 因此選不到憑證而關閉握手；內附的 Caddyfile 現在把 `default_sni` 設為 `ENTASK_HOST`。
+- Windows 容器建置不再排除 `src/*/Storage/` 底下的 C# 原始碼；Docker Desktop 的 `.dockerignore` 比對不分大小寫，曾讓 v1.0.12 的映像建置失敗。
+- CI 會檢查 `.gitignore`、`.dockerignore` 與公開匯出的 excludes 沒有排除 `src/` 底下任何 tracked C# 檔。
+
+### 備註
+
+- 自架文件補記：Docker Desktop（Windows／macOS）會改寫發佈埠的來源位址，per-IP 限流看到的是同一個 gateway 位址；改掉 `TLS_HTTPS_PORT` 時要直接開 HTTPS 埠。
+
 ## [1.0.12] - 2026-12-13
 
 ### 安全性

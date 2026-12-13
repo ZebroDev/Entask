@@ -6,6 +6,44 @@ All notable changes to Entask are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.13] - 2026-12-13
+
+### Security
+
+- The bundled compose stack publishes the application port on `127.0.0.1` only. Setting
+  `APP_BIND_IP=0.0.0.0` widens it when you mean to.
+- Optional TLS overlays run Caddy in front of the app: `docker-compose.tls.yml` with automatic
+  HTTPS for a public domain, and `docker-compose.tls-internal.yml` with Caddy's local CA for a LAN.
+  Both force the application port back to loopback and make Caddy the only trusted
+  forwarded-headers peer; `X-Forwarded-For` and `X-Forwarded-Proto` are overwritten at the edge
+  rather than appended to.
+- Internal-CA mode strips HSTS, so an untrusted certificate cannot pin the host and lock the
+  browser out of the site.
+- The public CI workflow now also runs on a weekly schedule, so dependency advisories are picked
+  up between pushes. Dependabot version updates are configured for NuGet, npm, and GitHub Actions.
+
+### Changed
+
+- The application port is loopback-only. A deployment that reached the plain port from another
+  machine must set `APP_BIND_IP=0.0.0.0` or adopt one of the TLS overlays; see
+  `docs/SELF-HOSTING.md`.
+
+### Fixed
+
+- Internal TLS mode works when `ENTASK_HOST` is an IP address. Browsers do not send SNI for IP
+  literals, so Caddy could not select the certificate and closed the handshake; the bundled
+  Caddyfile now sets `default_sni` to `ENTASK_HOST`.
+- The Windows container build no longer excludes C# sources under `src/*/Storage/`; Docker
+  Desktop matches `.dockerignore` case-insensitively, which broke the v1.0.12 image build.
+- CI checks that `.gitignore`, `.dockerignore`, and the public-export excludes do not exclude any
+  tracked C# file under `src/`.
+
+### Notes
+
+- Self-hosting docs now record that Docker Desktop (Windows/macOS) rewrites the source address
+  of published ports, so per-client IP rate limiting sees one gateway address, and that remapping
+  `TLS_HTTPS_PORT` requires opening the HTTPS port directly.
+
 ## [1.0.12] - 2026-12-13
 
 ### Security
