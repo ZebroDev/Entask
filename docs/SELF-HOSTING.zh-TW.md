@@ -226,6 +226,12 @@ location /hubs/ {
 | 10–100 人共用一個出口 IP | 120（預設） | 600（預設） |
 | 更大、或多個據點共用 IP | 視需要調高 | 視需要調高 |
 
+`POST /api/auth/logout`（預設每分鐘 120 次）與 SignalR hub `/hubs/collaboration`（含
+`/negotiate`，預設每分鐘 600 次）走同一套 per-IP 機制，但各自一個桶。hub 的限流只涵蓋
+**已認證**請求：匿名請求在授權層就被拒、不會跑到限流器，所以它的目的是吸收重連風暴，
+不是匿名探測。可用 `AuthRateLimit__LogoutPermitLimit` 與 `AuthRateLimit__SignalRPermitLimit`
+調整。
+
 限流是 per IP（客戶端 IP 的雜湊分區），不是 per account。per-account lockout——連續 5 次
 登入失敗鎖 15 分鐘——仍是猜密碼的防線。若跑在代理後面，先設定 `ForwardedHeaders`（見上）；
 否則所有客戶端會共用代理的桶。

@@ -66,6 +66,11 @@ public class EntaskDbContext : IdentityDbContext<ApplicationUser, IdentityRole<G
         builder.Entity<CustomFieldDefinition>().Property(f => f.Options).HasColumnType("jsonb");
         builder.Entity<CardFieldValue>().Property(v => v.ValueJson).HasColumnType("jsonb");
 
+        // 匿名 logout 以 `TokenHash` 等值查一列（`JwtTokenService.RevokeAsync`）；沒有索引時
+        // 每個匿名請求都是全表掃描（H1 收尾，2026-12-13）。**非唯一**：等值查詢只需要 btree；
+        // 唯一約束會讓「同一個 hash 恰好多一列」從查詢變成簽發端的 500，收益不成比例。
+        builder.Entity<RefreshToken>().HasIndex(t => t.TokenHash);
+
         builder.Entity<ProjectMember>()
             .HasIndex(m => new { m.ProjectId, m.UserId, m.RoleId }).IsUnique();
         builder.Entity<CardMember>().HasKey(m => new { m.CardId, m.UserId });

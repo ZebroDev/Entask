@@ -4,16 +4,21 @@ namespace Entask.Api.Options;
 /// 匿名認證端點的 per-IP 限流設定（section <c>AuthRateLimit</c>）。預設值只在屬性初始化
 /// 定義一次——與 <see cref="RateLimitOptions"/> 同一個先例。
 ///
-/// **為什麼是 login／refresh**：這兩支是唯二會「驗證憑證或換發憑證」的匿名端點——login
-/// 驗密碼（PBKDF2，也是憑證填充的入口），refresh 用 refresh token 換發新的一組。
-/// logout 雖然同樣是 <c>AllowAnonymous</c>，但它只撤銷呼叫端**已經持有**的 token，
-/// 不驗密碼、不簽發憑證，風險形狀不同，因此本批不納入（裁定見
-/// <c>docs/history/2026-12-12-entask-security-review-followups.md</c>）。
+/// **為什麼是 login／refresh／logout 與 SignalR**：login 驗密碼（PBKDF2，也是憑證填充的
+/// 入口），refresh 用 refresh token 換發新的一組，兩者都是匿名且會驗證或簽發憑證的端點。
+/// logout 雖然只撤銷呼叫端**已經持有**的 token、不驗密碼也不簽發憑證，但它同樣是匿名端點，
+/// 而且每個請求都會對 `RefreshTokens.TokenHash` 做一次等值查詢（索引於同批補上）⇒ 掛一個
+/// **寬鬆**的桶（預設 120／分）壓住匿名濫用；它不是猜測防線。SignalR 的 negotiate 每次都會
+/// 建立連線協商狀態，掛 per-IP 桶（預設 600／分）壓住重連風暴。
+/// ★ **它只涵蓋已認證的請求**：`UseAuthorization()` 排在 `UseRateLimiter()` 之前（`Program.cs`），
+/// 而 hub 帶 `[Authorize]` ⇒ 匿名請求在授權層就被 401，**不會**經過這個桶（複閱，2026-12-13）。
+/// 這符合它的目的（重連風暴來自已登入的 client）；不要把「匿名探測」當成它的效果。
 ///
-/// **兩個端點分開兩個桶**：login 與 refresh 的使用頻率與風險不同。共用一個桶時，
-/// 一支頻繁刷新 token 的正常前端會先把 login 的名額吃掉；反過來，跨帳號的 login 嘗試
-/// 也會把正常 client 的 refresh 一起鎖掉。分開之後兩者互不影響
-/// （<c>LoginAndRefresh_HaveSeparateBuckets</c> 釘住這件事）。
+/// **每個端點各自一個桶**：login、refresh、logout、SignalR 的使用頻率與風險不同。共用
+/// 一個桶時，一支頻繁刷新 token 的正常前端會先把 login 的名額吃掉；反過來，跨帳號的
+/// login 嘗試也會把正常 client 的 refresh 一起鎖掉。分開之後互不影響
+/// （<c>LoginAndRefresh_HaveSeparateBuckets</c> 與 <c>LogoutAndLogin_HaveSeparateBuckets</c>
+/// 釘住這件事）。
 ///
 /// **數字怎麼來的**：
 /// <list type="bullet">
@@ -68,6 +73,18 @@ public class AuthRateLimitOptions
     /// <summary>refresh 每個分區的初始額度（TokenLimit；穩態速率見類別摘要）。</summary>
     public int RefreshPermitLimit { get; set; } = 600;
 
+    /// <summary>
+    /// logout 每個分區的初始額度。**刻意與 login 同級（120）**：logout 的呼叫頻率低於
+    /// refresh，但公司共用出口在散場時會集中登出——它只需要是洪水上限，不該反過來誤傷。
+    /// </summary>
+    public int LogoutPermitLimit { get; set; } = 120;
+
+    /// <summary>
+    /// SignalR hub（含 <c>/negotiate</c>）每個分區的初始額度。**600 與 refresh 同級**：
+    /// 伺服器重啟後整間公司的 client 會同時重連；桶太小會讓重連風暴自己把恢復拖長。
+    /// </summary>
+    public int SignalRPermitLimit { get; set; } = 600;
+
     /// <summary>窗寬（秒），語意同 <see cref="RateLimitOptions.WindowSeconds"/>。</summary>
     public int WindowSeconds { get; set; } = 60;
 
@@ -78,7 +95,8 @@ public class AuthRateLimitOptions
     /// 分區（＝IP 雜湊桶）的**數量上限**。這一格是記憶體上界，不是精度旋鈕：
     /// `RateLimitPartition` 的分區快取**沒有淘汰**，所以分區鍵必須是封閉集合
     /// （<see cref="AuthRateLimitPolicy"/> 把 IP 雜湊進固定數量的桶）。
-    /// 4096 個桶 × 兩個政策，最壞情況是 8192 個 token bucket 與它們的計時器；
+    /// 4096 個桶 × 四個政策（login／refresh／logout／signalr），最壞情況是 16384 個
+    /// token bucket 與它們的計時器；
     /// 代價是兩個 IP 可能撞進同一個桶、共用一份**更嚴格**的名額（方向安全）。
     /// 上界見 <see cref="MaxPartitionCount"/>；`Normalized()` 會把過大的值夾住。
     /// </summary>
@@ -96,6 +114,8 @@ public class AuthRateLimitOptions
         {
             LoginPermitLimit = LoginPermitLimit < 1 ? defaults.LoginPermitLimit : LoginPermitLimit,
             RefreshPermitLimit = RefreshPermitLimit < 1 ? defaults.RefreshPermitLimit : RefreshPermitLimit,
+            LogoutPermitLimit = LogoutPermitLimit < 1 ? defaults.LogoutPermitLimit : LogoutPermitLimit,
+            SignalRPermitLimit = SignalRPermitLimit < 1 ? defaults.SignalRPermitLimit : SignalRPermitLimit,
             WindowSeconds = WindowSeconds < 1 ? defaults.WindowSeconds : WindowSeconds,
             SegmentsPerWindow = SegmentsPerWindow < 1 ? defaults.SegmentsPerWindow : SegmentsPerWindow,
             PartitionCount = PartitionCount < 1
@@ -120,6 +140,22 @@ public class AuthRateLimitOptions
     public RateLimitOptions RefreshLimits() => new()
     {
         PermitLimit = RefreshPermitLimit,
+        WindowSeconds = WindowSeconds,
+        SegmentsPerWindow = SegmentsPerWindow,
+    };
+
+    /// <summary>logout 的限流參數（理由同 <see cref="LoginLimits"/>）。</summary>
+    public RateLimitOptions LogoutLimits() => new()
+    {
+        PermitLimit = LogoutPermitLimit,
+        WindowSeconds = WindowSeconds,
+        SegmentsPerWindow = SegmentsPerWindow,
+    };
+
+    /// <summary>SignalR 的限流參數（理由同 <see cref="LoginLimits"/>）。</summary>
+    public RateLimitOptions SignalRLimits() => new()
+    {
+        PermitLimit = SignalRPermitLimit,
         WindowSeconds = WindowSeconds,
         SegmentsPerWindow = SegmentsPerWindow,
     };

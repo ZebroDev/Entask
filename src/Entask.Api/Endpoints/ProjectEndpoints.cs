@@ -188,22 +188,34 @@ public static class ProjectEndpoints
             var project = await db.Projects.FirstOrDefaultAsync(x => x.Id == projectId);
             if (project is null) return ApiResults.NotFound(ErrorCodes.ProjectNotFound);
 
+            // 請求形狀的驗證**必須在目標查詢之前**（M2 複閱，2026-12-13）：這些檢查只依賴
+            // 請求本身；放在 `user` 查詢之後時，「未知使用者 ＋ roleIds:null」回泛用 400、
+            // 「存在使用者 ＋ roleIds:null」回形狀錯誤 ⇒ 兩者 body 不同，等於把 M2 想關掉的
+            // 帳號枚舉 oracle 從另一個出口放回來。時區同理（見下）。
+            if (req.RoleIds is null)
+                return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "角色清單不可為 null" });
+
+            // 到職日凍結（Q1／R6）：以**動作發起人**這次帶的時區換算，不是 UTC。認不得的 ID
+            // 不 fallback ⇒ 400；沒帶／空白 ⇒ UTC（D8）。**位置提前到目標查詢之前**是 M2 的
+            // 要求：未知使用者與存在使用者帶同一個壞時區，回應必須相同（都是 timezone.invalid）。
+            if (!TimeZones.TryResolveOptional(req.TimeZoneId, out var tz))
+                return Results.BadRequest(new { code = ErrorCodes.TimeZoneInvalid, message = "時區識別碼無效" });
+
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == req.UserId);
-            if (user is null) return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "使用者不存在" });
+            // M2（2026-12-13）：不存在／已停用／角色無效共用同一個 body（見
+            // `MemberAssignmentErrors` 的檔頭）。
+            if (user is null) return MemberAssignmentErrors.InvalidTarget();
 
             // 單一目標的指派端點**整個拒絕**、不做差集——理由同 `TeamEndpoints` 的團隊成員端點。
             // 出處：設計 §4.7 那一列要求的是「新增時檢查」，整個拒絕是**計畫**的收緊
             // （`docs/superpowers/plans/2026-10-07-entask-user-deactivation.md:1417-1418`）。
             // 位置在 not-found 檢查之後：`user` 已知非 null。
             if (user.DeactivatedAt is not null || user.DeletedAt is not null)
-                return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "不可指派已停用的使用者" });
-
-            if (req.RoleIds is null)
-                return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "角色清單不可為 null" });
+                return MemberAssignmentErrors.InvalidTarget();
 
             // RoleId 必須是系統範本或該成員所屬團隊的自訂角色
             if (!await RoleIdsValidAsync(db, req.UserId, req.RoleIds))
-                return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "包含無效的角色" });
+                return MemberAssignmentErrors.InvalidTarget();
 
             var existing = await db.ProjectMembers
                 .Where(m => m.ProjectId == projectId && m.UserId == req.UserId).Select(m => m.RoleId).ToListAsync();
@@ -213,10 +225,7 @@ public static class ProjectEndpoints
             var guard = await MemberInUseGuardAsync(db, projectId, req.UserId, existing.Count, req.RoleIds.Distinct().Count());
             if (guard is not null) return guard;
 
-            // 到職日凍結（Q1／R6）：以**動作發起人**這次帶的時區換算，不是 UTC。認不得的 ID
-            // 不 fallback ⇒ 400；沒帶／空白 ⇒ UTC（D8）。位置在所有既有驗證之後、寫入之前。
-            if (!TimeZones.TryResolveOptional(req.TimeZoneId, out var tz))
-                return Results.BadRequest(new { code = ErrorCodes.TimeZoneInvalid, message = "時區識別碼無效" });
+            // 時區已在目標查詢之前解析（M2）；這裡只算凍結用的本地日，仍寫在寫入之前。
             var joinedLocalDate = TimeZones.LocalToday(DateTime.UtcNow, tz);
             foreach (var roleId in req.RoleIds.Distinct().Where(r => !existing.Contains(r)))
                 db.ProjectMembers.Add(new ProjectMember { ProjectId = projectId, UserId = req.UserId, RoleId = roleId, JoinedAt = DateTime.UtcNow, JoinedLocalDate = joinedLocalDate });
@@ -251,15 +260,22 @@ public static class ProjectEndpoints
 
             if (req.RoleIds is null)
                 return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "角色清單不可為 null" });
+
+            // 時區驗證同樣只依賴請求本身，**必須在目標查詢之前**（M2 複閱）：否則
+            // 「未知使用者 ＋ 壞時區」回泛用 400、「存在使用者 ＋ 壞時區」回 timezone.invalid，
+            // 兩個 body 不同 ⇒ 又是一個帳號枚舉 oracle。
+            if (!TimeZones.TryResolveOptional(req.TimeZoneId, out var tz))
+                return Results.BadRequest(new { code = ErrorCodes.TimeZoneInvalid, message = "時區識別碼無效" });
+
             // 取狀態欄位而不是 `AnyAsync`：下面的差集檢查要用它（`null` ⇒ 不存在，形狀不變）。
             var userState = await db.Users.Where(u => u.Id == userId)
                 .Select(u => new { u.DeactivatedAt, u.DeletedAt })
                 .FirstOrDefaultAsync();
             if (userState is null)
-                return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "使用者不存在" });
+                return MemberAssignmentErrors.InvalidTarget();
 
             if (!await RoleIdsValidAsync(db, userId, req.RoleIds))
-                return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "包含無效的角色" });
+                return MemberAssignmentErrors.InvalidTarget();
 
             // 差集重設（roleIds 空 = 移除成員）：同批 SaveChanges 內 EF insert 先於 delete，
             // 重疊角色會撞複合鍵 unique index → 500
@@ -275,17 +291,14 @@ public static class ProjectEndpoints
             // 整個拒絕會連移除一起擋掉，與 D7「名冊保留、仍移得掉」矛盾。
             if (existing.Count == 0 && desired.Count > 0
                 && (userState.DeactivatedAt is not null || userState.DeletedAt is not null))
-                return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "不可指派已停用的使用者" });
+                return MemberAssignmentErrors.InvalidTarget();
 
             // 守衛（同 POST，見該處註解）：desired 空 ⇒ 既有列全被移除 ⇒ 角色歸零。
             var guard = await MemberInUseGuardAsync(db, projectId, userId, existing.Count, desired.Count);
             if (guard is not null) return guard;
 
-            // 到職日凍結（Q1／R6）：以**動作發起人**這次帶的時區換算，不是 UTC。認不得的 ID
-            // 不 fallback ⇒ 400；沒帶／空白 ⇒ UTC（D8）。**只寫在被新增的列上**——既有列是
+            // 時區已在目標查詢之前解析（M2）。**只寫在被新增的列上**——既有列是
             // 角色編輯、不是重新到職，`JoinedLocalDate` 不重寫（它是凍結值，不是可變欄位）。
-            if (!TimeZones.TryResolveOptional(req.TimeZoneId, out var tz))
-                return Results.BadRequest(new { code = ErrorCodes.TimeZoneInvalid, message = "時區識別碼無效" });
             var joinedLocalDate = TimeZones.LocalToday(DateTime.UtcNow, tz);
             var existingRoleIds = existing.Select(m => m.RoleId).ToHashSet();
             db.ProjectMembers.RemoveRange(existing.Where(m => !desired.Contains(m.RoleId)));

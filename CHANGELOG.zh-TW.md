@@ -6,6 +6,22 @@ Entask 所有值得注意的變更都記錄在本檔。
 格式以 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 為基礎，
 且本專案遵循[語意化版本](https://semver.org/spec/v2.0.0.html)。
 
+## [1.0.12] - 2026-12-13
+
+### 安全性
+
+- `POST /api/auth/logout` 與 SignalR hub（`/hubs/collaboration`，含 `/negotiate`）改為 per-IP 限流，且與 login／refresh 各自使用獨立的桶。預設穩態為每分鐘 120 次 logout、600 次 hub 請求；閒置過的桶在第一分鐘最多可送兩倍。hub 的限流只涵蓋已認證請求，因為授權在限流之前執行。
+- 成員指派端點對「未知使用者」、「已停用使用者」與「角色無效」回傳同一個泛用錯誤。請求形狀驗證（缺少角色清單、無效時區）移到目標查詢之前，回應因此不再隨帳號是否存在而變化。
+- 附件與頭像上傳會依宣告的 Content-Type 檢查檔頭（PNG、JPEG、GIF、WebP、PDF、ZIP／OOXML、OLE2）。純文字與 CSV 沒有可靠的簽章，維持豁免。
+- 報表匯出路徑（CSV／JSON 與 Excel）要求 `from` 與 `to` 同時提供或同時省略；單邊界匯出會繞過 366 天護欄，因此拒絕。JSON 報表與 drill-down 路由維持單邊界。
+- `POST /api/auth/logout` 帶 null refresh token 時回 `204`，不再是 `500`。
+- `RefreshTokens.TokenHash` 新增非唯一索引（logout 的等值查詢使用）。
+
+### 備註
+
+- `AuthRateLimit__LogoutPermitLimit` 與 `AuthRateLimit__SignalRPermitLimit` 可調整兩個新桶。
+- 一個資料庫遷移新增上述索引，啟動時執行。
+
 ## [1.0.11] - 2026-12-12
 
 ### 安全性

@@ -16,6 +16,12 @@ __pycache__/
 *.bak
 storage/
 !src/Entask.Infrastructure/Storage/
+# `src/Entask.Api/Storage/` 同時裝原始碼與執行期上傳（attachments/、avatars/）：
+# `storage/` 會把整個目錄擋掉，2026-12-13 的 `FileSignatures.cs` 因此被靜默忽略
+# （`git status` 看不到它，commit 會漏掉，而建置照樣成功）。原始碼放行、上傳子目錄續擋。
+!src/Entask.Api/Storage/
+src/Entask.Api/Storage/attachments/
+src/Entask.Api/Storage/avatars/
 
 .claude/
 .github/copilot-instructions.md

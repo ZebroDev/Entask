@@ -250,17 +250,25 @@ builder.Services.AddRateLimiter(options =>
     // 匿名認證端點的 per-IP 限流（H1，2026-12-12）。**同一個「在回呼裡讀設定」的理由**
     // （上一則實測）：`WebApplicationFactory` 的來源在 `Build()` 之前還不完整。
     // `AuthRateLimitOptions` 與 `RateLimitOptions` 一樣刻意不註冊進 DI——沒有消費者。
-    // 兩個政策**各自**持有一份限流參數（分開的桶，理由見 `AuthRateLimitOptions` 的摘要）。
+    // 四個政策**各自**持有一份限流參數（分開的桶，理由見 `AuthRateLimitOptions` 的摘要）。
     // `Normalized()` 把非正的值換成預設、把 PartitionCount 夾在記憶體上界內。
     var authRateLimit = new AuthRateLimitOptions();
     builder.Configuration.GetSection(AuthRateLimitOptions.Section).Bind(authRateLimit);
     authRateLimit = authRateLimit.Normalized();
     var authLoginLimits = authRateLimit.LoginLimits();
     var authRefreshLimits = authRateLimit.RefreshLimits();
+    var authLogoutLimits = authRateLimit.LogoutLimits();
+    var signalRLimits = authRateLimit.SignalRLimits();
     options.AddPolicy(AuthRateLimitPolicy.LoginName,
         context => AuthRateLimitPolicy.CreateLimiter(context, authLoginLimits, authRateLimit.PartitionCount));
     options.AddPolicy(AuthRateLimitPolicy.RefreshName,
         context => AuthRateLimitPolicy.CreateLimiter(context, authRefreshLimits, authRateLimit.PartitionCount));
+    // logout 的寬鬆桶（H1 收尾）與 SignalR negotiate 的桶（M8）：同一個 per-IP 分區機制，
+    // 但各自持有參數 ⇒ 彼此不共用名額。
+    options.AddPolicy(AuthRateLimitPolicy.LogoutName,
+        context => AuthRateLimitPolicy.CreateLimiter(context, authLogoutLimits, authRateLimit.PartitionCount));
+    options.AddPolicy(AuthRateLimitPolicy.SignalRName,
+        context => AuthRateLimitPolicy.CreateLimiter(context, signalRLimits, authRateLimit.PartitionCount));
 });
 
 // 轉送標頭（2026-10-12）：綁定在延後執行的回呼裡（`builder.Configuration` 在 `Build()`
@@ -318,9 +326,11 @@ var authRateLimitAtStartup = new AuthRateLimitOptions();
 app.Configuration.GetSection(AuthRateLimitOptions.Section).Bind(authRateLimitAtStartup);
 authRateLimitAtStartup = authRateLimitAtStartup.Normalized();
 app.Logger.LogInformation(
-    "Auth rate limits: login TokenLimit {Login}, refresh TokenLimit {Refresh}, window {WindowSeconds}s, shards {Shards} (per-IP; requires forwarded headers)",
+    "Auth rate limits: login TokenLimit {Login}, refresh TokenLimit {Refresh}, logout TokenLimit {Logout}, signalr TokenLimit {SignalR}, window {WindowSeconds}s, shards {Shards} (per-IP; requires forwarded headers)",
     authRateLimitAtStartup.LoginPermitLimit,
     authRateLimitAtStartup.RefreshPermitLimit,
+    authRateLimitAtStartup.LogoutPermitLimit,
+    authRateLimitAtStartup.SignalRPermitLimit,
     authRateLimitAtStartup.WindowSeconds,
     authRateLimitAtStartup.PartitionCount);
 
@@ -461,7 +471,10 @@ app.MapProjectCards();
 app.MapSearch();
 app.MapUserWork();
 app.MapNotifications();
-app.MapHub<Entask.Api.Hubs.CollaborationHub>("/hubs/collaboration");
+// M8（2026-12-13）：hub 的 `POST /negotiate` 是匿名可達的協商入口，每次都會建立連線狀態。
+// 掛 per-IP 桶（預設 600／分）壓住重連風暴與匿名探測；長連線本身只算一次請求。
+app.MapHub<Entask.Api.Hubs.CollaborationHub>("/hubs/collaboration")
+    .RequireRateLimiting(AuthRateLimitPolicy.SignalRName);
 
 var webRoot = app.Environment.WebRootPath ?? Path.Combine(AppContext.BaseDirectory, "wwwroot");
 if (File.Exists(Path.Combine(webRoot, "index.html")))

@@ -67,7 +67,9 @@ public class AttachmentHardeningTests : IClassFixture<ApiWebApplicationFactory>
     private async Task<JsonElement> UploadAsync(string cardId, string content, string contentType, string fileName)
     {
         using var form = new MultipartFormDataContent();
-        var bytes = System.Text.Encoding.UTF8.GetBytes(content);
+        // 上傳端會驗 magic bytes（見 FileSignatures）：本檔這個 helper 只被用來送
+        // application/pdf，內容前面補上 %PDF- 讓它過得了內容探測。
+        var bytes = "%PDF-"u8.ToArray().Concat(System.Text.Encoding.UTF8.GetBytes(content)).ToArray();
         form.Add(new ByteArrayContent(bytes) { Headers = { ContentType = new(contentType) } }, "file", fileName);
         var resp = await _client.PostAsync($"/api/cards/{cardId}/attachments", form);
         return await resp.Content.ReadFromJsonAsync<JsonElement>();

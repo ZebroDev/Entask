@@ -2,7 +2,10 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Entask.Core;
+using Entask.Core.Entities;
+using Entask.Infrastructure.Data;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Entask.Tests;
 
@@ -117,6 +120,22 @@ public class AuthRateLimitTests : IClassFixture<AuthRateLimitTests.Fixture>
     }
 
     [Fact]
+    public async Task LogoutAndLogin_HaveSeparateBuckets()
+    {
+        var username = await CreateUserAsync();
+        var host = Host(loginPermit: 1, refreshPermit: 1000, logoutPermit: 1);
+        var client = host.CreateClient();
+        const string ip = "203.0.113.51";
+
+        Assert.Equal(HttpStatusCode.NoContent, (await LogoutAsync(client, ip)).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await LogoutAsync(client, ip)).StatusCode);
+
+        // logout 的桶已空；login 的桶還是滿的 ⇒ 兩個政策分開。
+        // 若 logout 誤掛 login 的政策，下一行會拿到 429。
+        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(client, ip, username)).StatusCode);
+    }
+
+    [Fact]
     public async Task DifferentIps_HaveSeparateBuckets()
     {
         var username = await CreateUserAsync();
@@ -168,6 +187,58 @@ public class AuthRateLimitTests : IClassFixture<AuthRateLimitTests.Fixture>
             (await LoginAsync(client, ip: null, username)).StatusCode);
     }
 
+    [Fact]
+    public async Task Logout_OverLimit_Returns429WithRetryAfter()
+    {
+        var host = Host(loginPermit: 1000, refreshPermit: 1000, logoutPermit: 2);
+        var client = host.CreateClient();
+        const string ip = "203.0.113.50";
+
+        // 不存在的 refresh token 也走同一個匿名端點（查無 ⇒ 204），而且每次都要查一次
+        // `RefreshTokens.TokenHash`——這正是要限流的成本。
+        for (var i = 0; i < 2; i++)
+            Assert.Equal(HttpStatusCode.NoContent, (await LogoutAsync(client, ip)).StatusCode);
+
+        var rejected = await LogoutAsync(client, ip);
+        Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
+        Assert.NotNull(rejected.Headers.RetryAfter);
+    }
+
+    [Fact]
+    public async Task SignalRNegotiate_OverLimit_Returns429()
+    {
+        var host = Host(loginPermit: 1000, refreshPermit: 1000, signalRPermit: 2);
+        var client = host.CreateClient();
+        var token = await TestAuth.GetAdminTokenAsync(_factory, _adminClient);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        const string ip = "203.0.113.60";
+
+        for (var i = 0; i < 2; i++)
+            Assert.Equal(HttpStatusCode.OK, (await NegotiateAsync(client, ip)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await NegotiateAsync(client, ip)).StatusCode);
+    }
+
+    /// <summary>
+    /// 匿名 logout 的等值查詢要有索引（H1 收尾）。這支測的是**模型宣告**、不是資料庫實況
+    /// ——索引真的進 DB 靠 migration（同 `ActivityPaginationTests` 的既有註記）。
+    /// </summary>
+    [Fact]
+    public void RefreshToken_HasTokenHashIndex()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<EntaskDbContext>();
+
+        var entity = db.Model.FindEntityType(typeof(RefreshToken));
+        Assert.NotNull(entity);
+        var index = entity!.GetIndexes().Single(
+            i => i.Properties.Select(p => p.Name).SequenceEqual(new[] { nameof(RefreshToken.TokenHash) }));
+        // 非唯一是刻意的：logout 只做等值查詢，唯一性不是需求（unique 會讓任何
+        // 未來的歷史列策略變成插入失敗）。複閱（2026-12-13）指出原本只驗「有索引」，
+        // 把 unique 與 non-unique 混為一談。
+        Assert.False(index.IsUnique);
+    }
+
     /// <summary>
     /// 建一顆 derived host。`ConfigOverrides` **每次都要清空**（它是在建 host 的那一刻整份
     /// 讀走的）；`RemoteIpAddressOverride` 也必須在 `WithWebHostBuilder` 之前設，否則
@@ -178,7 +249,9 @@ public class AuthRateLimitTests : IClassFixture<AuthRateLimitTests.Fixture>
         int refreshPermit,
         int partitionCount = 4096,
         IPAddress? peer = null,
-        bool forwarded = true)
+        bool forwarded = true,
+        int logoutPermit = 1000,
+        int signalRPermit = 1000)
     {
         // forwarded 的測試需要一個受信任的 peer 才看得到 `Fly-Client-Ip`；
         // 明確傳 null 且 forwarded=false 的那一支要的是「peer 真的是 null」。
@@ -192,6 +265,8 @@ public class AuthRateLimitTests : IClassFixture<AuthRateLimitTests.Fixture>
         }
         _factory.ConfigOverrides["AuthRateLimit:LoginPermitLimit"] = loginPermit.ToString();
         _factory.ConfigOverrides["AuthRateLimit:RefreshPermitLimit"] = refreshPermit.ToString();
+        _factory.ConfigOverrides["AuthRateLimit:LogoutPermitLimit"] = logoutPermit.ToString();
+        _factory.ConfigOverrides["AuthRateLimit:SignalRPermitLimit"] = signalRPermit.ToString();
         _factory.ConfigOverrides["AuthRateLimit:PartitionCount"] = partitionCount.ToString();
         // 拉長窗寬 ⇒ 補充週期變長，測試不會在送完名額之前被補回 token。
         _factory.ConfigOverrides["AuthRateLimit:WindowSeconds"] = "600";
@@ -225,6 +300,23 @@ public class AuthRateLimitTests : IClassFixture<AuthRateLimitTests.Fixture>
         {
             Content = JsonContent.Create(new { refreshToken }),
         };
+        request.Headers.Add("Fly-Client-Ip", ip);
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<HttpResponseMessage> LogoutAsync(HttpClient client, string ip)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/logout")
+        {
+            Content = JsonContent.Create(new { refreshToken = "not-a-real-token" }),
+        };
+        request.Headers.Add("Fly-Client-Ip", ip);
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<HttpResponseMessage> NegotiateAsync(HttpClient client, string ip)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/hubs/collaboration/negotiate?negotiateVersion=1");
         request.Headers.Add("Fly-Client-Ip", ip);
         return await client.SendAsync(request);
     }

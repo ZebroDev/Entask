@@ -225,15 +225,8 @@ public static partial class TeamReportEndpoints
             // 顛倒窗框回 400（裁定 6，2026-09-22）：三條團隊路由與專案的兩條從此一致。
             // 在此之前本條會靜默回一份空報告（HTTP 200）——使用者看到的是「這個團隊沒資料」，
             // 而不是「你選的期間反了」。字面值與 `ReportEndpoints` 逐字相同（見該檔的註解）。
-            if (from is not null && to is not null && from >= to)
-                return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "from 須早於 to" });
-            if (from is not null && to is not null && (to.Value - from.Value).TotalDays > WorkLogQueries.MaxRangeDays)
-                return Results.BadRequest(new
-                {
-                    code = ErrorCodes.QueryRangeTooLong,
-                    message = $"查詢的期間不可超過 {WorkLogQueries.MaxRangeDays} 天",
-                    @params = new { max = WorkLogQueries.MaxRangeDays }
-                });
+            var windowError = ReportWindowGuard.Validate(from, to);
+            if (windowError is not null) return windowError;
             var projectIds = await db.Projects.Where(p => p.TeamId == teamId).Select(p => p.Id).ToListAsync();
 
             // 卡片窗＝「乙」：建卡日在窗內**或**交付日在窗內（分母），分子另由同一組界線判定。
@@ -437,15 +430,10 @@ public static partial class TeamReportEndpoints
         app.MapGet("/api/teams/{teamId:guid}/report/export", async (Guid teamId, DateTime? from, DateTime? to, EntaskDbContext db) =>
         {
             // 同 JSON 路由的 guard（裁定 6）：顛倒窗框原本會匯出一張只有表頭的 CSV。
-            if (from is not null && to is not null && from >= to)
-                return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "from 須早於 to" });
-            if (from is not null && to is not null && (to.Value - from.Value).TotalDays > WorkLogQueries.MaxRangeDays)
-                return Results.BadRequest(new
-                {
-                    code = ErrorCodes.QueryRangeTooLong,
-                    message = $"查詢的期間不可超過 {WorkLogQueries.MaxRangeDays} 天",
-                    @params = new { max = WorkLogQueries.MaxRangeDays }
-                });
+            // 匯出另外要求「兩邊都給或兩邊都不給」（M5，2026-12-13）：單邊界匯出沒有
+            // 產品用途，而且等同全期（見 `ReportWindowGuard` 的檔頭）。
+            var windowError = ReportWindowGuard.Validate(from, to, requireBothOrNeither: true);
+            if (windowError is not null) return windowError;
             var projectIds = await db.Projects.Where(p => p.TeamId == teamId).Select(p => p.Id).ToListAsync();
 
             // 卡片窗＝「乙」：建卡日在窗內**或**交付日在窗內（與 JSON 路徑同一條規則）。
@@ -544,16 +532,9 @@ public static partial class TeamReportEndpoints
         {
             // 同 JSON 路由的 guard（裁定 6）：顛倒窗框原本會匯出一張只有表頭的 xls。
             // **放在 `ExportLabels.For(locale)` 之前**——三條路由的順序一致，錯誤輸入的
-            // 回應就不會因為 locale 認不認得而變。
-            if (from is not null && to is not null && from >= to)
-                return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "from 須早於 to" });
-            if (from is not null && to is not null && (to.Value - from.Value).TotalDays > WorkLogQueries.MaxRangeDays)
-                return Results.BadRequest(new
-                {
-                    code = ErrorCodes.QueryRangeTooLong,
-                    message = $"查詢的期間不可超過 {WorkLogQueries.MaxRangeDays} 天",
-                    @params = new { max = WorkLogQueries.MaxRangeDays }
-                });
+            // 回應就不會因為 locale 認不認得而變。匯出的「兩邊都給或都不給」同 CSV 路由。
+            var windowError = ReportWindowGuard.Validate(from, to, requireBothOrNeither: true);
+            if (windowError is not null) return windowError;
             var labels = ExportLabels.For(locale);
             var projectIds = await db.Projects.Where(p => p.TeamId == teamId).Select(p => p.Id).ToListAsync();
 
@@ -740,15 +721,8 @@ public static partial class TeamReportEndpoints
                    IPermissionChecker permissionChecker = default!, ClaimsPrincipal principal = default!) =>
             {
                 // 窗框驗證與團隊報表相同（顛倒、天數上限），錯誤碼與訊息逐字相同。
-                if (from is not null && to is not null && from >= to)
-                    return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "from 須早於 to" });
-                if (from is not null && to is not null && (to.Value - from.Value).TotalDays > WorkLogQueries.MaxRangeDays)
-                    return Results.BadRequest(new
-                    {
-                        code = ErrorCodes.QueryRangeTooLong,
-                        message = $"查詢的期間不可超過 {WorkLogQueries.MaxRangeDays} 天",
-                        @params = new { max = WorkLogQueries.MaxRangeDays }
-                    });
+                var windowError = ReportWindowGuard.Validate(from, to);
+                if (windowError is not null) return windowError;
 
                 // **只接受具名值**：`Enum.TryParse` 連數字字串都收（`metric=3` ⇒ `AverageScore`），
                 // 那是列舉的底層值、不是這條路由的契約——數字與未知字串走同一條 400。

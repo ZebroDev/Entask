@@ -137,6 +137,96 @@ public class ProjectApiTests : IClassFixture<ApiWebApplicationFactory>
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
     }
 
+    /// <summary>
+    /// M2（2026-12-13）：POST 與 PUT 的「目標不存在」與「角色無效」都回同一個 body。
+    /// 兩條路徑各自逐位元比對——只驗 POST 的話，PUT 哪天被改回去不會有人知道。
+    /// </summary>
+    [Fact]
+    public async Task MemberAssign_UnknownUserAndInvalidRole_ReturnSameGenericBody()
+    {
+        var adminToken = await TestAuth.GetAdminTokenAsync(_factory, _client);
+        _client.DefaultRequestHeaders.Authorization = new("Bearer", adminToken);
+        var (teamId, engineerRoleId, _) = await SetupTeamAsync(adminToken);
+        await _client.PostAsync("/api/auth/users",
+            JsonContent.Create(new { username = "heidi", password = "Password1!", displayName = "海蒂" }));
+        var projectId = await CreateProjectAsync(teamId, adminToken);
+
+        Guid heidiId;
+        using (var scope = _factory.Services.CreateScope())
+            heidiId = scope.ServiceProvider.GetRequiredService<EntaskDbContext>().Users.First(u => u.UserName == "heidi").Id;
+
+        var unknownPost = await _client.PostAsync($"/api/projects/{projectId}/members",
+            JsonContent.Create(new { userId = Guid.NewGuid(), roleIds = new[] { Guid.NewGuid() } }));
+        var invalidRolePost = await _client.PostAsync($"/api/projects/{projectId}/members",
+            JsonContent.Create(new { userId = heidiId, roleIds = new[] { Guid.NewGuid() } }));
+        Assert.Equal(HttpStatusCode.BadRequest, unknownPost.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidRolePost.StatusCode);
+        Assert.Equal(
+            await unknownPost.Content.ReadAsStringAsync(),
+            await invalidRolePost.Content.ReadAsStringAsync());
+
+        var unknownPut = await _client.PutAsync($"/api/projects/{projectId}/members/{Guid.NewGuid()}",
+            JsonContent.Create(new { roleIds = new[] { Guid.NewGuid() } }));
+        var invalidRolePut = await _client.PutAsync($"/api/projects/{projectId}/members/{heidiId}",
+            JsonContent.Create(new { roleIds = new[] { Guid.NewGuid() } }));
+        Assert.Equal(HttpStatusCode.BadRequest, unknownPut.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidRolePut.StatusCode);
+        Assert.Equal(
+            await unknownPut.Content.ReadAsStringAsync(),
+            await invalidRolePut.Content.ReadAsStringAsync());
+
+        // 形狀檢查（roleIds:null）在目標查詢之前（M2 複閱）：未知與存在目標的 body 相同。
+        var nullRolesUnknownPost = await _client.PostAsync($"/api/projects/{projectId}/members",
+            JsonContent.Create(new { userId = Guid.NewGuid(), roleIds = (Guid[]?)null }));
+        var nullRolesExistingPost = await _client.PostAsync($"/api/projects/{projectId}/members",
+            JsonContent.Create(new { userId = heidiId, roleIds = (Guid[]?)null }));
+        Assert.Equal(HttpStatusCode.BadRequest, nullRolesUnknownPost.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, nullRolesExistingPost.StatusCode);
+        Assert.Equal(
+            await nullRolesUnknownPost.Content.ReadAsStringAsync(),
+            await nullRolesExistingPost.Content.ReadAsStringAsync());
+
+        // 壞時區同理（POST 與 PUT 各一對）：修前「未知」回泛用 400、「存在」回
+        // timezone.invalid ⇒ 兩個 body 不同，是同一條枚舉 oracle 的另一個出口。
+        var badTzUnknownPost = await _client.PostAsync($"/api/projects/{projectId}/members",
+            JsonContent.Create(new { userId = Guid.NewGuid(), roleIds = new[] { engineerRoleId }, timeZoneId = "Not/AZone" }));
+        var badTzExistingPost = await _client.PostAsync($"/api/projects/{projectId}/members",
+            JsonContent.Create(new { userId = heidiId, roleIds = new[] { engineerRoleId }, timeZoneId = "Not/AZone" }));
+        Assert.Equal(ErrorCodes.TimeZoneInvalid, await ErrorBody.CodeOfAsync(badTzUnknownPost));
+        Assert.Equal(ErrorCodes.TimeZoneInvalid, await ErrorBody.CodeOfAsync(badTzExistingPost));
+        Assert.Equal(
+            await badTzUnknownPost.Content.ReadAsStringAsync(),
+            await badTzExistingPost.Content.ReadAsStringAsync());
+
+        var badTzUnknownPut = await _client.PutAsync($"/api/projects/{projectId}/members/{Guid.NewGuid()}",
+            JsonContent.Create(new { roleIds = new[] { engineerRoleId }, timeZoneId = "Not/AZone" }));
+        var badTzExistingPut = await _client.PutAsync($"/api/projects/{projectId}/members/{heidiId}",
+            JsonContent.Create(new { roleIds = new[] { engineerRoleId }, timeZoneId = "Not/AZone" }));
+        Assert.Equal(ErrorCodes.TimeZoneInvalid, await ErrorBody.CodeOfAsync(badTzUnknownPut));
+        Assert.Equal(ErrorCodes.TimeZoneInvalid, await ErrorBody.CodeOfAsync(badTzExistingPut));
+        Assert.Equal(
+            await badTzUnknownPut.Content.ReadAsStringAsync(),
+            await badTzExistingPut.Content.ReadAsStringAsync());
+
+        // M2 的第二條分支：已停用帳號與未知帳號回同一個 body（POST）。
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<EntaskDbContext>();
+            var heidi = db.Users.First(u => u.UserName == "heidi");
+            heidi.DeactivatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+        var deactivatedPost = await _client.PostAsync($"/api/projects/{projectId}/members",
+            JsonContent.Create(new { userId = heidiId, roleIds = new[] { engineerRoleId } }));
+        var unknownAgainPost = await _client.PostAsync($"/api/projects/{projectId}/members",
+            JsonContent.Create(new { userId = Guid.NewGuid(), roleIds = new[] { engineerRoleId } }));
+        Assert.Equal(HttpStatusCode.BadRequest, deactivatedPost.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, unknownAgainPost.StatusCode);
+        Assert.Equal(
+            await deactivatedPost.Content.ReadAsStringAsync(),
+            await unknownAgainPost.Content.ReadAsStringAsync());
+    }
+
     [Fact]
     public async Task PermissionsMine_ReturnsUnionOfProjectRoles()
     {

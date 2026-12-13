@@ -2288,6 +2288,28 @@ public class TeamReportTests : IClassFixture<ApiWebApplicationFactory>
     }
 
     /// <summary>
+    /// M5（2026-12-13）：**兩條匯出**路由對單邊界窗框一致回 400。修前只給一邊時
+    /// 另一端無界（`from=1900-01-01` 等同全期），把 366 天 guardrail 繞過去。
+    /// JSON 報表與 drill-down 維持單邊界語意（見 `ReportWindowGuard` 的檔頭）。
+    /// </summary>
+    [Theory]
+    [InlineData("report/export")]
+    [InlineData("report/export-excel")]
+    public async Task ExportRoutes_SingleSidedWindow_Return400(string route)
+    {
+        var token = await TestAuth.GetAdminTokenAsync(_factory, _client);
+        _client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        var (teamId, _, _) = await SetupBareTeamAsync();
+
+        foreach (var only in new[] { "from=2030-01-01T00:00:00Z", "to=2030-01-01T00:00:00Z" })
+        {
+            var res = await _client.GetAsync($"/api/teams/{teamId}/{route}?{only}");
+            Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+            Assert.Equal(ErrorCodes.RequestInvalid, await ErrorBody.CodeOfAsync(res));
+        }
+    }
+
+    /// <summary>
     /// 回應的 `Content-Disposition` 檔名。`Results.File` 對純 ASCII 檔名只填 `filename`
     /// （含空白時帶引號），非 ASCII 才會多填 `filename*`——這裡取有值的那一個並去引號。
     /// </summary>

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Entask.Api.Authorization;
 using Entask.Api.Options;
+using Entask.Api.Storage;
 using Entask.Core;
 using Entask.Core.Abstractions;
 using Entask.Core.Entities;
@@ -55,6 +56,17 @@ public static class AttachmentEndpoints
             if (file.Length > AttachmentLimits.MaxFileSize) return Results.BadRequest(new { code = ErrorCodes.AttachmentTooLarge, message = "檔案超過 20MB 上限", @params = new { max = AttachmentLimits.MaxFileSize / (1024 * 1024) } });
             if (!AttachmentStore.AllowedContentTypes.Contains(contentType))
                 return Results.BadRequest(new { code = ErrorCodes.AttachmentUnsupportedType, message = "不支援的檔案型態" });
+
+            // M4（2026-12-13）：Content-Type 是呼叫端說的——再驗一次檔頭。獨立開一條
+            // 唯讀流探測，接下來的存檔用另一條流（`IFormFile.OpenReadStream()` 每次都回
+            // 一個新的 view，互不影響）。
+            await using (var probe = file.OpenReadStream())
+            {
+                var head = new byte[FileSignatures.ProbeLength];
+                var headLength = await probe.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false);
+                if (!FileSignatures.Matches(contentType, head.AsSpan(0, headLength)))
+                    return Results.BadRequest(new { code = ErrorCodes.AttachmentUnsupportedType, message = "不支援的檔案型態" });
+            }
 
             var extension = AttachmentStore.ContentTypeExtension(contentType);
             await using var stream = file.OpenReadStream();

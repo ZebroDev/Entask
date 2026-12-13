@@ -80,9 +80,16 @@ public static class AuthEndpoints
         // （token 值即為秘密，符合 OAuth 撤銷端點慣例）
         group.MapPost("/logout", async (RefreshRequest req, JwtTokenService tokens) =>
         {
+            // 匿名端點：`refreshToken: null` 會在 `Encoding.UTF8.GetBytes(null)` 變成 500
+            // （複閱，2026-12-13）。沒有 token 就沒有東西可撤銷——維持冪等的 204。
+            if (string.IsNullOrEmpty(req.RefreshToken)) return Results.NoContent();
             await tokens.RevokeAsync(req.RefreshToken);
             return Results.NoContent();
-        }).AllowAnonymous();
+        })
+        // 寬鬆的 per-IP 桶（H1 收尾，2026-12-13）：logout 不驗憑證、不簽發 token，但匿名請求
+        // 會對 `RefreshTokens.TokenHash` 做一次等值查詢 ⇒ 仍需要一個洪水上限。獨立政策名
+        // 讓它與 login／refresh 互不影響；數字見 `AuthRateLimitOptions.LogoutPermitLimit`。
+        .AllowAnonymous().RequireRateLimiting(AuthRateLimitPolicy.LogoutName);
 
         group.MapGet("/me", async (ClaimsPrincipal principal, UserManager<ApplicationUser> userManager) =>
         {

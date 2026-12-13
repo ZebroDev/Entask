@@ -56,6 +56,21 @@ public class AvatarTests : IClassFixture<ApiWebApplicationFactory>
     }
 
     [Fact]
+    public async Task Avatar_Upload_ForgedExtension_Returns400()
+    {
+        var adminToken = await TestAuth.GetAdminTokenAsync(_factory, _client);
+        _client.DefaultRequestHeaders.Authorization = new("Bearer", adminToken);
+
+        using var form = new MultipartFormDataContent();
+        // 副檔名自稱 .png、內容不是：頭像端點現在驗檔頭（M4，2026-12-13）。
+        form.Add(new StringContent("not a png"), "file", "forged.png");
+        var upload = await _client.PutAsync("/api/me/avatar", form);
+
+        Assert.Equal(HttpStatusCode.BadRequest, upload.StatusCode);
+        Assert.Equal(ErrorCodes.UserAvatarUnsupportedFormat, await ErrorBody.CodeOfAsync(upload));
+    }
+
+    [Fact]
     public async Task Avatar_Get_PathTraversal_ReturnsNotFound()
     {
         // 頭像 GET 為 AllowAnonymous，但仍不得讀出頭像目錄外的任何檔案。

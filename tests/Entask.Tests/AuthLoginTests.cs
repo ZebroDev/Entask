@@ -118,6 +118,17 @@ public class AuthLoginTests : IClassFixture<ApiWebApplicationFactory>
     }
 
     [Fact]
+    public async Task Logout_NullRefreshToken_Returns204InsteadOf500()
+    {
+        // 匿名端點：`refreshToken: null` 會在 `Encoding.UTF8.GetBytes(null)` 變成 500
+        // （複閱，2026-12-13）。沒有 token 就沒有東西可撤銷——維持冪等 204。
+        _client.DefaultRequestHeaders.Authorization = null;
+        var logout = await _client.PostAsync("/api/auth/logout",
+            JsonContent.Create(new { refreshToken = (string?)null }));
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+    }
+
+    [Fact]
     public async Task Me_WithToken_ReturnsUser()
     {
         var token = await GetAdminTokenAsync();

@@ -226,7 +226,8 @@ public class InternalErrorBodyTests : IClassFixture<UnhandledExceptionFactory>
     private async Task<string> UploadAsync(string cardId)
     {
         using var form = new MultipartFormDataContent();
-        var bytes = Encoding.UTF8.GetBytes("fake-image-bytes");
+        // 上傳端會驗 magic bytes（見 FileSignatures）：補上 PNG 檔頭，內容本身仍非真圖。
+        byte[] bytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, .. Encoding.UTF8.GetBytes("fake-image-bytes")];
         form.Add(new ByteArrayContent(bytes) { Headers = { ContentType = new("image/png") } }, "file", "cover.png");
         var resp = await _client.PostAsync($"/api/cards/{cardId}/attachments", form);
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);

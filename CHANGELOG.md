@@ -6,6 +6,22 @@ All notable changes to Entask are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.12] - 2026-12-13
+
+### Security
+
+- `POST /api/auth/logout` and the SignalR hub (`/hubs/collaboration`, including `/negotiate`) are now rate limited per client IP, with buckets separate from login and refresh. Defaults are 120 logout requests and 600 hub requests per minute in steady state; an idle bucket can burst to twice that in the first minute. The hub limit covers authenticated requests only, because authorization runs before the limiter.
+- Member assignment endpoints return one generic error for an unknown user, a deactivated user, and an invalid role. Request-shape validation (a missing role list, an invalid time zone) runs before the target lookup, so the response no longer depends on whether the account exists.
+- Attachment and avatar uploads now check the file header against the declared content type (PNG, JPEG, GIF, WebP, PDF, ZIP/OOXML, OLE2). Plain text and CSV are exempt because they have no reliable signature.
+- Report export routes (CSV/JSON and Excel) now require both `from` and `to`, or neither. A single-sided export window is rejected because it can bypass the 366-day guard; the JSON report and drill-down routes keep single-sided windows.
+- `POST /api/auth/logout` with a null refresh token returns `204` instead of `500`.
+- Added a non-unique index on `RefreshTokens.TokenHash`, used by logout.
+
+### Notes
+
+- `AuthRateLimit__LogoutPermitLimit` and `AuthRateLimit__SignalRPermitLimit` configure the two new buckets.
+- One database migration adds the index and runs at startup.
+
 ## [1.0.11] - 2026-12-12
 
 ### Security

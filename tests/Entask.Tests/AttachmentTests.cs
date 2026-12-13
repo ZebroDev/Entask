@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Entask.Core;
 using Entask.Infrastructure.Data;
 
 namespace Entask.Tests;
@@ -45,10 +46,37 @@ public class AttachmentTests : IClassFixture<ApiWebApplicationFactory>
     private async Task<JsonElement> UploadAsync(string cardId, string content, string contentType, string fileName)
     {
         using var form = new MultipartFormDataContent();
-        var bytes = System.Text.Encoding.UTF8.GetBytes(content);
+        // M4（2026-12-13）：上傳端點現在會驗魔數 ⇒ 正向 fixture 必須帶真的檔頭。
+        // 這裡只放簽章＋任意內容：驗的是「檔頭與 Content-Type 一致」，不是檔案完整性。
+        var bytes = SignaturePrefix(contentType)
+            .Concat(System.Text.Encoding.UTF8.GetBytes(content)).ToArray();
         form.Add(new ByteArrayContent(bytes) { Headers = { ContentType = new(contentType) } }, "file", fileName);
         var resp = await _client.PostAsync($"/api/cards/{cardId}/attachments", form);
         return await resp.Content.ReadFromJsonAsync<JsonElement>();
+    }
+
+    private static byte[] SignaturePrefix(string contentType) => contentType switch
+    {
+        "image/png" => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
+        "application/pdf" => "%PDF-"u8.ToArray(),
+        _ => [],
+    };
+
+    [Fact]
+    public async Task Attachment_ForgedContentType_Returns400()
+    {
+        var cardId = await SetupCardAsync();
+        using var form = new MultipartFormDataContent();
+        // 自稱 PNG、內容卻不是：存進來之後會以 image/png 被下載。
+        form.Add(new ByteArrayContent(System.Text.Encoding.UTF8.GetBytes("not a png"))
+        {
+            Headers = { ContentType = new("image/png") },
+        }, "file", "forged.png");
+
+        var resp = await _client.PostAsync($"/api/cards/{cardId}/attachments", form);
+
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        Assert.Equal(ErrorCodes.AttachmentUnsupportedType, await ErrorBody.CodeOfAsync(resp));
     }
 
     [Fact]

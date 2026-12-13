@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Identity;
+using Entask.Api.Storage;
 using Entask.Identity.Models;
 using Entask.Core;
 using Entask.Core.Abstractions;
@@ -151,6 +152,25 @@ public static class UserEndpoints
                     message = "檔案大小不可超過 5MB",
                     @params = new { max = MaxAvatarFileSize / (1024 * 1024) }
                 });
+
+            // M4（2026-12-13）：副檔名是呼叫端說的——檔頭必須與它一致。映射與
+            // `AttachmentStore.ContentTypeExtensions` 同一組影像型態。
+            var expectedContentType = ext switch
+            {
+                ".jpg" or ".jpeg" => "image/jpeg",
+                ".png" => "image/png",
+                ".gif" => "image/gif",
+                ".webp" => "image/webp",
+                _ => null,
+            };
+            await using (var probe = file.OpenReadStream())
+            {
+                var head = new byte[FileSignatures.ProbeLength];
+                var headLength = await probe.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false);
+                if (expectedContentType is null
+                    || !FileSignatures.Matches(expectedContentType, head.AsSpan(0, headLength)))
+                    return Results.BadRequest(new { code = ErrorCodes.UserAvatarUnsupportedFormat, message = "不支援的檔案格式" });
+            }
 
             var avatarsPath = ResolveAvatarsRoot(config, env);
             Directory.CreateDirectory(avatarsPath);

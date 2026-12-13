@@ -7,7 +7,8 @@ using Microsoft.AspNetCore.RateLimiting;
 namespace Entask.Api.Options;
 
 /// <summary>
-/// 匿名認證端點（login／refresh）的 per-IP 限流政策。政策名、分區鍵、限流器形狀都在這裡
+/// 匿名認證端點（login／refresh／logout）與 SignalR hub 的 per-IP 限流政策。政策名、
+/// 分區鍵、限流器形狀都在這裡
 /// ——與 <see cref="RateLimitPolicy"/> 同一個理由：名字被多處引用，字面值寫成多份時
 /// 打錯字只會在請求路徑上變成 500（「No policy with name '…' was found」）。
 ///
@@ -40,6 +41,12 @@ public static class AuthRateLimitPolicy
 
     /// <summary>refresh 的政策名。</summary>
     public const string RefreshName = "auth-refresh";
+
+    /// <summary>logout 的政策名（寬鬆桶；見 <see cref="AuthRateLimitOptions"/>）。</summary>
+    public const string LogoutName = "auth-logout";
+
+    /// <summary>SignalR hub（含 negotiate）的政策名。</summary>
+    public const string SignalRName = "signalr";
 
     /// <summary>取不到 <c>RemoteIpAddress</c> 時的分區來源字串。</summary>
     private const string UnknownBucket = "unknown";

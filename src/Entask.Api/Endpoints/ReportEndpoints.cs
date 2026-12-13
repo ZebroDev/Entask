@@ -15,15 +15,8 @@ public static class ReportEndpoints
         app.MapGet("/api/projects/{projectId:guid}/report", async (Guid projectId, DateTime? from, DateTime? to,
             EntaskDbContext db) =>
         {
-            if (from is not null && to is not null && from >= to)
-                return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "from 須早於 to" });
-            if (from is not null && to is not null && (to.Value - from.Value).TotalDays > WorkLogQueries.MaxRangeDays)
-                return Results.BadRequest(new
-                {
-                    code = ErrorCodes.QueryRangeTooLong,
-                    message = $"查詢的期間不可超過 {WorkLogQueries.MaxRangeDays} 天",
-                    @params = new { max = WorkLogQueries.MaxRangeDays }
-                });
+            var windowError = ReportWindowGuard.Validate(from, to);
+            if (windowError is not null) return windowError;
             var projectExists = await db.Projects.AnyAsync(p => p.Id == projectId);
             if (!projectExists) return ApiResults.NotFound(ErrorCodes.ProjectNotFound);
 
@@ -69,17 +62,10 @@ public static class ReportEndpoints
         app.MapGet("/api/projects/{projectId:guid}/report/export", async (Guid projectId, DateTime? from, DateTime? to, EntaskDbContext db) =>
         {
             // 與上面那條 JSON 路由同一道 guard（`docs/STATE.md` 的殘餘：匯出路徑原本沒有這道，
-            // 顛倒窗框會靜默回一張只有 BOM 的 CSV）。字面值逐字同上——`request.invalid` 是
-            // `check:message-values` 唯一宣告的粗粒度碼，兩處用同一個字面值對該閘門是零變化。
-            if (from is not null && to is not null && from >= to)
-                return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "from 須早於 to" });
-            if (from is not null && to is not null && (to.Value - from.Value).TotalDays > WorkLogQueries.MaxRangeDays)
-                return Results.BadRequest(new
-                {
-                    code = ErrorCodes.QueryRangeTooLong,
-                    message = $"查詢的期間不可超過 {WorkLogQueries.MaxRangeDays} 天",
-                    @params = new { max = WorkLogQueries.MaxRangeDays }
-                });
+            // 顛倒窗框會靜默回一張只有 BOM 的 CSV）。匯出另外要求「兩邊都給或兩邊都不給」
+            // （M5，2026-12-13）：單邊界匯出沒有產品用途，而且等同全期。
+            var windowError = ReportWindowGuard.Validate(from, to, requireBothOrNeither: true);
+            if (windowError is not null) return windowError;
             var projectExists = await db.Projects.AnyAsync(p => p.Id == projectId);
             if (!projectExists) return ApiResults.NotFound(ErrorCodes.ProjectNotFound);
             

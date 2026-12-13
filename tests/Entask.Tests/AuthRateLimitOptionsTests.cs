@@ -24,6 +24,9 @@ public class AuthRateLimitOptionsTests
         // 不會卡。真正擋猜密碼的是 per-account lockout（5 次錯鎖 15 分鐘）。
         Assert.Equal(120, options.LoginPermitLimit);
         Assert.Equal(600, options.RefreshPermitLimit);
+        // H1 收尾：logout 掛寬鬆桶；M8：hub 的 negotiate 用與 refresh 同級的 600。
+        Assert.Equal(120, options.LogoutPermitLimit);
+        Assert.Equal(600, options.SignalRPermitLimit);
         Assert.Equal(60, options.WindowSeconds);
         Assert.Equal(6, options.SegmentsPerWindow);
         Assert.Equal(4096, options.PartitionCount);
@@ -36,6 +39,8 @@ public class AuthRateLimitOptionsTests
         {
             LoginPermitLimit = 0,
             RefreshPermitLimit = -1,
+            LogoutPermitLimit = 0,
+            SignalRPermitLimit = -1,
             WindowSeconds = 0,
             SegmentsPerWindow = -2,
             PartitionCount = 0,
@@ -43,6 +48,8 @@ public class AuthRateLimitOptionsTests
 
         Assert.Equal(120, normalized.LoginPermitLimit);
         Assert.Equal(600, normalized.RefreshPermitLimit);
+        Assert.Equal(120, normalized.LogoutPermitLimit);
+        Assert.Equal(600, normalized.SignalRPermitLimit);
         Assert.Equal(60, normalized.WindowSeconds);
         Assert.Equal(6, normalized.SegmentsPerWindow);
         Assert.Equal(4096, normalized.PartitionCount);
@@ -77,6 +84,29 @@ public class AuthRateLimitOptionsTests
 
         Assert.Equal(600, limits.PermitLimit);
         Assert.Equal(100, limits.TokensPerPeriod);
+        Assert.Equal(TimeSpan.FromSeconds(10), limits.ReplenishmentPeriod);
+    }
+
+    [Fact]
+    public void LogoutLimits_DeriveTokensAndPeriodFromTheSharedArithmetic()
+    {
+        // 刻意給一個與 login 預設不同的值：若 `LogoutLimits()` 哪天誤回 `LoginLimits()`，
+        // 兩者的預設同為 120 ⇒ 用預設值寫的斷言分不出來（複閱，2026-12-13）。
+        var limits = new AuthRateLimitOptions { LoginPermitLimit = 120, LogoutPermitLimit = 60 }.LogoutLimits();
+
+        Assert.Equal(60, limits.PermitLimit);
+        Assert.Equal(10, limits.TokensPerPeriod);   // 60 ÷ 6 ⇒ 每 10 秒 10 個
+        Assert.Equal(TimeSpan.FromSeconds(10), limits.ReplenishmentPeriod);
+    }
+
+    [Fact]
+    public void SignalRLimits_DeriveTokensAndPeriodFromTheSharedArithmetic()
+    {
+        // 同上一條：值必須與 refresh 的預設（600）不同，否則誤回 `RefreshLimits()` 也綠。
+        var limits = new AuthRateLimitOptions { RefreshPermitLimit = 600, SignalRPermitLimit = 300 }.SignalRLimits();
+
+        Assert.Equal(300, limits.PermitLimit);
+        Assert.Equal(50, limits.TokensPerPeriod);    // 300 ÷ 6 ⇒ 每 10 秒 50 個
         Assert.Equal(TimeSpan.FromSeconds(10), limits.ReplenishmentPeriod);
     }
 

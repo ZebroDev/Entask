@@ -398,6 +398,26 @@ public class ReportTests : IClassFixture<ApiWebApplicationFactory>
     }
 
     /// <summary>
+    /// M5（2026-12-13）：**匯出**只接受「兩邊都給」或「兩邊都不給」。修前
+    /// `from=1900-01-01` 等同全期，把 366 天 guardrail 繞過去。
+    ///
+    /// JSON 報表**不在**這一支：單邊界（只給 from／只給 to）是刻意支援的語意，
+    /// `Report_TimeWindow_FiltersEffortOnly` 與 `Report_ToBound_FiltersEffortOnly`
+    /// 兩支正向對照釘著它——所以收緊只落在匯出。
+    /// </summary>
+    [Fact]
+    public async Task ProjectReportExport_SingleSidedWindow_Returns400()
+    {
+        var (projectId, _, _, _) = await SetupAsync();
+        foreach (var only in new[] { "from=2030-01-01T00:00:00Z", "to=2030-01-01T00:00:00Z" })
+        {
+            var resp = await _client.GetAsync($"/api/projects/{projectId}/report/export?{only}");
+            Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+            Assert.Equal(ErrorCodes.RequestInvalid, await ErrorBody.CodeOfAsync(resp));
+        }
+    }
+
+    /// <summary>
     /// **匯出 CSV 的 `RemainingHours` 與畫面同源**（全期存量），而同一列的 `LoggedHours` 吃窗框。
     ///
     /// 兩條路由**各自呼叫一次** `GetCardRowsAsync`（`ReportEndpoints.cs` 的 JSON 路由與 export 路由）

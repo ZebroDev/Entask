@@ -197,8 +197,16 @@ public static class TeamEndpoints
 
             if (req.RoleIds is null) return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "角色清單不可為 null" });
 
+            // 時區驗證只依賴請求本身，**必須在目標查詢之前**（M2 複閱，2026-12-13）：否則
+            // 「未知使用者 ＋ 壞時區」回泛用 400、「存在使用者 ＋ 壞時區」回 timezone.invalid
+            // ⇒ 兩個 body 不同，又是一個帳號枚舉 oracle。位置在請求形狀檢查之後、查詢之前。
+            if (!TimeZones.TryResolveOptional(req.TimeZoneId, out var tz))
+                return Results.BadRequest(new { code = ErrorCodes.TimeZoneInvalid, message = "時區識別碼無效" });
+
             var user = await userManager.FindByNameAsync(req.Username);
-            if (user is null) return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "使用者不存在" });
+            // M2（2026-12-13）：不存在／已停用／角色無效共用同一個 body（見
+            // `MemberAssignmentErrors` 的檔頭）。
+            if (user is null) return MemberAssignmentErrors.InvalidTarget();
 
             // 單一目標的指派端點**整個拒絕**、不做差集——它是指名一個人的明確指派行為，
             // 不是編輯的副作用，所以 D8 的「只拒絕新增」在這裡不適用。出處：設計 §4.7 的
@@ -206,7 +214,7 @@ public static class TeamEndpoints
             // （`docs/superpowers/plans/2026-10-07-entask-user-deactivation.md:1417-1418`）。
             // 位置在 not-found 檢查**之後**：`user` 到這裡已知非 null。
             if (user.DeactivatedAt is not null || user.DeletedAt is not null)
-                return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "不可指派已停用的使用者" });
+                return MemberAssignmentErrors.InvalidTarget();
 
             // 驗證 roleIds 全部合法（系統範本或該團隊自訂）
             var validRoleIds = await db.Roles
@@ -214,13 +222,11 @@ public static class TeamEndpoints
                 .Select(r => r.Id)
                 .ToListAsync();
             if (req.RoleIds.Any(id => !validRoleIds.Contains(id)))
-                return Results.BadRequest(new { code = ErrorCodes.RequestInvalid, message = "包含無效的角色" });
+                return MemberAssignmentErrors.InvalidTarget();
 
             // 到職日凍結（Q1／R6）：以**動作發起人**這次帶的時區換算，不是被加入者的、也不是 UTC。
             // 認不得的 ID 不 fallback（猜一個時區等於讓錯誤的日界線靜默生效）⇒ 400；
-            // 沒帶／空白 ⇒ UTC（D8 的文件化預設）。在所有既有驗證之後，不動既有錯誤的先後。
-            if (!TimeZones.TryResolveOptional(req.TimeZoneId, out var tz))
-                return Results.BadRequest(new { code = ErrorCodes.TimeZoneInvalid, message = "時區識別碼無效" });
+            // 沒帶／空白 ⇒ UTC（D8 的文件化預設）。時區已在目標查詢之前解析（M2）。
             var joinedLocalDate = TimeZones.LocalToday(DateTime.UtcNow, tz);
 
             // 差集指派（冪等）：只移除不再需要的、只新增缺失的——同批 SaveChanges 內

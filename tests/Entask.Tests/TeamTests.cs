@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Entask.Core;
+using Entask.Infrastructure.Data;
 
 namespace Entask.Tests;
 
@@ -57,6 +59,84 @@ public class TeamTests : IClassFixture<ApiWebApplicationFactory>
         var assign = await _client.PutAsync($"/api/teams/{teamId}/members",
             JsonContent.Create(new { username = "erin", roleIds = (Guid[]?)null }));
         Assert.Equal(HttpStatusCode.BadRequest, assign.StatusCode);
+    }
+
+    /// <summary>
+    /// M2（2026-12-13）：目標不存在與角色無效**共用同一個 body**。修前一個回
+    /// 「使用者不存在」、一個回「包含無效的角色」——兩者都沒有副作用就能把帳號存不存在
+    /// 問出來。逐位元比對 body 才是判別點：只比狀態碼的話，兩種舊訊息也都是 400。
+    /// </summary>
+    [Fact]
+    public async Task AssignMember_UnknownUserAndInvalidRole_ReturnSameGenericBody()
+    {
+        var token = await AdminTokenAsync();
+        _client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+
+        var teamJson = await (await _client.PostAsync("/api/teams",
+            JsonContent.Create(new { name = "M2 團隊" }))).Content.ReadFromJsonAsync<JsonElement>();
+        var teamId = teamJson.GetProperty("id").GetString()!;
+        await _client.PostAsync("/api/auth/users",
+            JsonContent.Create(new { username = "grace", password = "Password1!", displayName = "葛瑞絲" }));
+
+        var unknownUser = await _client.PutAsync($"/api/teams/{teamId}/members",
+            JsonContent.Create(new { username = "no-such-user", roleIds = new[] { Guid.NewGuid() } }));
+        var invalidRole = await _client.PutAsync($"/api/teams/{teamId}/members",
+            JsonContent.Create(new { username = "grace", roleIds = new[] { Guid.NewGuid() } }));
+
+        Assert.Equal(HttpStatusCode.BadRequest, unknownUser.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidRole.StatusCode);
+        Assert.Equal(ErrorCodes.RequestInvalid, await ErrorBody.CodeOfAsync(unknownUser));
+        Assert.Equal(
+            await unknownUser.Content.ReadAsStringAsync(),
+            await invalidRole.Content.ReadAsStringAsync());
+
+        Guid systemRoleId;
+        using (var scope = _factory.Services.CreateScope())
+            systemRoleId = scope.ServiceProvider.GetRequiredService<EntaskDbContext>()
+                .Roles.First(r => r.TeamId == null).Id;
+
+        // 形狀檢查（roleIds:null）在目標查詢之前 ⇒ 未知與存在目標回同一個 body。
+        // 若哪天把 null 檢查移回查詢之後，這一對會變成「泛用 400 vs 形狀錯誤」。
+        var nullRolesUnknown = await _client.PutAsync($"/api/teams/{teamId}/members",
+            JsonContent.Create(new { username = "no-such-user", roleIds = (Guid[]?)null }));
+        var nullRolesExisting = await _client.PutAsync($"/api/teams/{teamId}/members",
+            JsonContent.Create(new { username = "grace", roleIds = (Guid[]?)null }));
+        Assert.Equal(HttpStatusCode.BadRequest, nullRolesUnknown.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, nullRolesExisting.StatusCode);
+        Assert.Equal(
+            await nullRolesUnknown.Content.ReadAsStringAsync(),
+            await nullRolesExisting.Content.ReadAsStringAsync());
+
+        // 壞時區同理：修前「未知使用者」回泛用 400、「存在使用者」回 timezone.invalid
+        // ⇒ 兩個 body 不同，等於把 M2 的枚舉 oracle 從另一個出口放回來。
+        var badTzUnknown = await _client.PutAsync($"/api/teams/{teamId}/members",
+            JsonContent.Create(new { username = "no-such-user", roleIds = new[] { systemRoleId }, timeZoneId = "Not/AZone" }));
+        var badTzExisting = await _client.PutAsync($"/api/teams/{teamId}/members",
+            JsonContent.Create(new { username = "grace", roleIds = new[] { systemRoleId }, timeZoneId = "Not/AZone" }));
+        Assert.Equal(HttpStatusCode.BadRequest, badTzUnknown.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, badTzExisting.StatusCode);
+        Assert.Equal(ErrorCodes.TimeZoneInvalid, await ErrorBody.CodeOfAsync(badTzUnknown));
+        Assert.Equal(
+            await badTzUnknown.Content.ReadAsStringAsync(),
+            await badTzExisting.Content.ReadAsStringAsync());
+
+        // M2 的第二條分支：已停用帳號與未知帳號也必須逐位元相同。
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<EntaskDbContext>();
+            var grace = db.Users.First(u => u.UserName == "grace");
+            grace.DeactivatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+        var deactivated = await _client.PutAsync($"/api/teams/{teamId}/members",
+            JsonContent.Create(new { username = "grace", roleIds = new[] { systemRoleId } }));
+        var unknownAgain = await _client.PutAsync($"/api/teams/{teamId}/members",
+            JsonContent.Create(new { username = "no-such-user", roleIds = new[] { systemRoleId } }));
+        Assert.Equal(HttpStatusCode.BadRequest, deactivated.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, unknownAgain.StatusCode);
+        Assert.Equal(
+            await deactivated.Content.ReadAsStringAsync(),
+            await unknownAgain.Content.ReadAsStringAsync());
     }
 
     [Fact]

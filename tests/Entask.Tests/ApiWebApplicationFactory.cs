@@ -115,6 +115,8 @@ public class ApiWebApplicationFactory : WebApplicationFactory<Program>
                 // 用 `ConfigOverrides` 壓低名額（那個字典在下面、這份設定之後套用）。
                 ["AuthRateLimit:LoginPermitLimit"] = "1000",
                 ["AuthRateLimit:RefreshPermitLimit"] = "1000",
+                ["AuthRateLimit:LogoutPermitLimit"] = "1000",
+                ["AuthRateLimit:SignalRPermitLimit"] = "1000",
             };
             if (RateLimitPermitLimit is int permitLimit)
                 settings["RateLimit:PermitLimit"] = permitLimit.ToString();

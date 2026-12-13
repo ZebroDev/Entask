@@ -246,6 +246,12 @@ not per user:
 | 10–100 users behind one egress IP | 120 (default) | 600 (default) |
 | Larger or multiple sites sharing an IP | raise as needed | raise as needed |
 
+`POST /api/auth/logout` (default 120/min) and the SignalR hub at `/hubs/collaboration`, including
+`/negotiate` (default 600/min), use the same per-IP mechanism with their own buckets. The hub limit
+covers authenticated requests only: anonymous requests are rejected by authorization before the
+limiter runs, so its purpose is absorbing reconnect storms, not anonymous probing. Adjust them with
+`AuthRateLimit__LogoutPermitLimit` and `AuthRateLimit__SignalRPermitLimit`.
+
 The limits are per IP (a hashed partition of the client IP), not per account. Per-account lockout —
 five failed logins, then 15 minutes — remains the password-guessing guard. If you run behind a
 proxy, configure `ForwardedHeaders` first (above); otherwise every client shares the proxy's bucket.
