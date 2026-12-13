@@ -218,6 +218,6 @@ jobs:
         fetch-depth: 0
 
     # gitleaks-action 對個人帳號免費（組織帳號需授權）。
-    - uses: gitleaks/gitleaks-action@v2
+    - uses: gitleaks/gitleaks-action@v3
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
