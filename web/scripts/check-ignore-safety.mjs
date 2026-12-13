@@ -15,13 +15,16 @@
 //                            case-insensitively, because that is the mode that failed on
 //                            Windows. Stricter than Linux on purpose.
 //   3. export excludes.txt   evaluated with PowerShell -like semantics (case-insensitive,
-//                            * crosses separators), matching export.ps1.
+//                            * crosses separators), matching export.ps1. This layer only
+//                            exists in the private tree; the public tree has no export
+//                            pipeline, so there it is skipped with a printed notice (never
+//                            silently, and a tracked-but-missing file is still an error).
 //
 // The matchers have built-in self-tests; if one regresses, this gate fails loudly instead of
 // quietly checking nothing.
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -115,6 +118,30 @@ function readPatterns(relativePath) {
     .filter((line) => line.length > 0 && !line.startsWith('#'));
 }
 
+// The export pipeline is private-repo-only: `tools/public-export/**` is excluded from the
+// public tree. The layer is skipped only when the file is absent AND not tracked — if it is
+// tracked in this checkout, a missing working-tree file is an error, not a skip. The skip is
+// printed, never silent (a silent skip is how this gate failed on its first public run).
+function loadExportExcludes() {
+  const relativePath = 'tools/public-export/excludes.txt';
+  if (existsSync(path.join(repoRoot, relativePath))) {
+    return { patterns: readPatterns(relativePath) };
+  }
+  const tracked = spawnSync('git', ['-C', repoRoot, 'ls-files', '-z', '--', relativePath], {
+    encoding: 'utf8',
+  });
+  if (tracked.status !== 0) {
+    fail(`git ls-files failed while locating ${relativePath}: ${tracked.stderr.trim()}`);
+    return {};
+  }
+  const isTracked = tracked.stdout.split('\0').includes(relativePath);
+  if (isTracked) {
+    fail(`${relativePath} is tracked but missing from the working tree`);
+    return {};
+  }
+  return { skipped: true };
+}
+
 function selfTest() {
   const dockerVectors = [
     ['**/storage', 'src/Entask.Api/Storage/FileSignatures.cs', true],
@@ -197,17 +224,27 @@ for (const file of files) {
   }
 }
 
-const exportPatterns = readPatterns('tools/public-export/excludes.txt');
-for (const file of files) {
-  if (psLikeMatches(exportPatterns, file)) {
-    fail(`tools/public-export/excludes.txt excludes ${file}`);
+const exportLayer = loadExportExcludes();
+if (exportLayer.patterns) {
+  for (const file of files) {
+    if (psLikeMatches(exportLayer.patterns, file)) {
+      fail(`tools/public-export/excludes.txt excludes ${file}`);
+    }
   }
+} else if (exportLayer.skipped) {
+  console.log(
+    'ignore-safety: export excludes layer not applicable in this checkout ' +
+      '(tools/public-export is private-repo-only; not tracked here)',
+  );
 }
 
 if (failed) {
   console.error('ignore-safety: FAIL');
   process.exit(1);
 }
+const layers = exportLayer.patterns
+  ? '.gitignore, .dockerignore and export excludes'
+  : '.gitignore and .dockerignore';
 console.log(
-  `ignore-safety: OK (${files.length} tracked C# files under src/ are included by .gitignore, .dockerignore and export excludes)`,
+  `ignore-safety: OK (${files.length} tracked C# files under src/ are included by ${layers})`,
 );

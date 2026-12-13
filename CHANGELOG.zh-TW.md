@@ -6,6 +6,16 @@ Entask 所有值得注意的變更都記錄在本檔。
 格式以 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 為基礎，
 且本專案遵循[語意化版本](https://semver.org/spec/v2.0.0.html)。
 
+## [1.0.14] - 2026-12-13
+
+### 修正
+
+- 公開庫沒有私有匯出管線（`tools/public-export/`）時，`check:ignore-safety` CI 檢查不再失敗：它會印出提示並跳過那一層，仍照驗 `.gitignore` 與 `.dockerignore`；若檔案已被 git 追蹤但工作樹缺檔，仍然失敗。這修掉 v1.0.13 的 CI 紅燈。
+
+### 備註
+
+- 除這項 CI 檢查外，v1.0.13 與本版功能相同。
+
 ## [1.0.13] - 2026-12-13
 
 ### 安全性

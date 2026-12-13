@@ -6,6 +6,19 @@ All notable changes to Entask are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.14] - 2026-12-13
+
+### Fixed
+
+- The `check:ignore-safety` CI check no longer fails in the public repository when the
+  private export pipeline (`tools/public-export/`) is absent. It skips that layer with a
+  printed notice and still checks `.gitignore` and `.dockerignore`; a file that is tracked
+  but missing from the working tree still fails. This fixes the red CI run on v1.0.13.
+
+### Notes
+
+- v1.0.13 is functionally identical to this release apart from this CI check.
+
 ## [1.0.13] - 2026-12-13
 
 ### Security
