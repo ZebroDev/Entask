@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <ProjectReference Include="..\Entask.Core\Entask.Core.csproj" />
     <ProjectReference Include="..\Entask.Infrastructure\Entask.Infrastructure.csproj" />
   </ItemGroup>
