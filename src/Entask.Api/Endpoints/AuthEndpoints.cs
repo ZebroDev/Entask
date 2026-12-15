@@ -28,6 +28,13 @@ public static class AuthEndpoints
             LoginTimingEqualizer timing,
             HttpContext ctx) =>
         {
+            // 1.0.15 審查 Low：非 nullable 的 record 參數仍可被 JSON「缺欄位／顯式 null」
+            // 綁成 null（System.Text.Json 不強制 positional record 的非 nullable 參考型別）。
+            // 修法前不存在帳號走 Equalize（內部把 null 當空字串）回 401，存在帳號卻把 null
+            // 交給 PasswordHasher 拋例外回 500 ⇒ 狀態碼 oracle。進 handler 先正規化，
+            // 兩條路徑對同一個空字串各付一次雜湊驗證成本、共用同一個 401 body。
+            var password = req.Password ?? string.Empty;
+
             // 下面四條失敗路徑**必須共用同一個碼**（＝同一份 body）：分開就等於憑
             // 「哪一個 code」列舉帳號存不存在。登入頁的 catch 刻意不看 body 也是同一個理由。
             // 守門員是 AuthErrorBodyTests 那支「四條路徑逐位元相同」。
@@ -36,14 +43,14 @@ public static class AuthEndpoints
             {
                 // 舊 M6（2026-12-13 修）：不存在也要付一次同參數的密碼雜湊，否則回應時間
                 // 就是存在性 oracle。鎖定／停用兩條早退也一樣（見 LoginTimingEqualizer 摘要）。
-                timing.Equalize(userManager.PasswordHasher, req.Password);
+                timing.Equalize(userManager.PasswordHasher, password);
                 return ApiResults.Unauthorized(ErrorCodes.AuthInvalidCredentials);
             }
 
             // 鎖定檢查：失敗 5 次後 15 分鐘內即使密碼正確也拒絕
             if (await userManager.IsLockedOutAsync(user))
             {
-                timing.Equalize(userManager.PasswordHasher, req.Password);
+                timing.Equalize(userManager.PasswordHasher, password);
                 return ApiResults.Unauthorized(ErrorCodes.AuthInvalidCredentials);
             }
 
@@ -52,11 +59,11 @@ public static class AuthEndpoints
             // 回應時間也是同一條反列舉邊界。
             if (user.DeletedAt is not null || user.DeactivatedAt is not null)
             {
-                timing.Equalize(userManager.PasswordHasher, req.Password);
+                timing.Equalize(userManager.PasswordHasher, password);
                 return ApiResults.Unauthorized(ErrorCodes.AuthInvalidCredentials);
             }
 
-            if (!await userManager.CheckPasswordAsync(user, req.Password))
+            if (!await userManager.CheckPasswordAsync(user, password))
             {
                 // CheckPasswordAsync 不記錄失敗次數，須手動累計；達 5 次即鎖定
                 await userManager.AccessFailedAsync(user);

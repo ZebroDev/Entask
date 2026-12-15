@@ -61,9 +61,9 @@ public class BoardCopyService : IBoardCopyService
             .Include(c => c.FieldValues)
             .FirstOrDefaultAsync(c => c.Id == cardId);
 
-    /// <summary>目標專案的名冊（UserIds）。呼叫端一次查詢後帶入逐卡呼叫——逐卡重查為 N+1。</summary>
+    /// <summary>目標專案的有效名冊（UserIds；跨團隊列不算）。呼叫端一次查詢後帶入逐卡呼叫——逐卡重查為 N+1。</summary>
     private async Task<IReadOnlySet<Guid>> LoadProjectMemberIdsAsync(Guid projectId) =>
-        (await _db.ProjectMembers.AsNoTracking()
+        (await _db.ProjectMembers.AsNoTracking().EffectiveOnly()
             .Where(m => m.ProjectId == projectId)
             .Select(m => m.UserId).Distinct().ToListAsync()).ToHashSet();
 
@@ -273,7 +273,10 @@ public class BoardCopyService : IBoardCopyService
             // 同隊複製則原樣保留成員與角色（角色在該隊有效）。
             if (project.TeamId == targetTeamId)
             {
-                var members = await _db.ProjectMembers.AsNoTracking().Where(m => m.ProjectId == projectId).ToListAsync();
+                // N17 縱深防禦（1.0.15 審查 Low）：同隊複製只搬有效成員列，不把既有跨團隊列
+                // 原樣複製成下一批無效資料。
+                var members = await _db.ProjectMembers.AsNoTracking().EffectiveOnly()
+                    .Where(m => m.ProjectId == projectId).ToListAsync();
                 // 到職日凍結（Q1／R6）：複製出的成員列也是「新列」，同樣以**發起人**的時區凍結本地日
                 // ——來源列的 `JoinedLocalDate` 不沿用（那是來源動作當下的日界線）。值**提出迴圈外**
                 // （與其餘四個站點同形狀）：逐列各算一次的話，一批正好跨過本地午夜就會有兩個日界線。

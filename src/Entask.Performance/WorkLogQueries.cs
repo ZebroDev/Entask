@@ -54,7 +54,7 @@ public static class WorkLogQueries
         scope switch
         {
             WorkLogScope.Me => [scopeId],
-            WorkLogScope.Project => await db.ProjectMembers
+            WorkLogScope.Project => await db.ProjectMembers.EffectiveOnly()
                 .Where(m => m.ProjectId == scopeId).Select(m => m.UserId).ToListAsync(),
             WorkLogScope.Team => await db.TeamMembers
                 .Where(m => m.TeamId == scopeId).Select(m => m.UserId).ToListAsync(),
@@ -69,7 +69,7 @@ public static class WorkLogQueries
         EntaskDbContext db, WorkLogScope scope, Guid scopeId) =>
         scope switch
         {
-            WorkLogScope.Project => await db.ProjectMembers
+            WorkLogScope.Project => await db.ProjectMembers.EffectiveOnly()
                 .Where(m => m.ProjectId == scopeId)
                 .GroupBy(m => m.UserId)
                 .Select(g => new { UserId = g.Key, JoinedLocalDate = g.Min(m => m.JoinedLocalDate) })

@@ -134,7 +134,7 @@ public static class CopyEndpoints
                 ExportLabels.CopyNameFormat(locale), tz);
             var newProject = await db.Projects.Where(p => p.Id == newId)
                 .Select(p => new ProjectResponse(p.Id, p.TeamId, p.Name, p.Description,
-                    db.ProjectMembers.Count(m => m.ProjectId == p.Id),
+                    db.ProjectMembers.EffectiveOnly().Count(m => m.ProjectId == p.Id),
                     db.Boards.Count(b => b.ProjectId == p.Id), p.CreatedAt))
                 .FirstAsync();
             await audit.AddAsync(userId, targetTeamId, AuditActions.ProjectCreated, "Project", newId, newProject.Name, null, newId);

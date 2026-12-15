@@ -24,14 +24,14 @@ public static class ProjectEndpoints
 
             var projects = await db.Projects
                 .Where(p => isAdmin ||
-                    db.ProjectMembers.Any(m => m.ProjectId == p.Id && m.UserId == userId) ||
+                    db.ProjectMembers.EffectiveOnly().Any(m => m.ProjectId == p.Id && m.UserId == userId) ||
                     db.TeamMembers.Any(m => m.TeamId == p.TeamId && m.UserId == userId &&
                         m.Role.RolePermissions.Any(rp =>
                             rp.Permission.Code.StartsWith("project.") ||
                             rp.Permission.Code.StartsWith("board.") ||
                             rp.Permission.Code.StartsWith("card."))))
                 .Select(p => new ProjectResponse(p.Id, p.TeamId, p.Name, p.Description,
-                    db.ProjectMembers.Where(m => m.ProjectId == p.Id).Select(m => m.UserId).Distinct().Count(),
+                    db.ProjectMembers.EffectiveOnly().Where(m => m.ProjectId == p.Id).Select(m => m.UserId).Distinct().Count(),
                     db.Boards.Count(b => b.ProjectId == p.Id),
                     p.CreatedAt))
                 .ToListAsync();
@@ -108,7 +108,7 @@ public static class ProjectEndpoints
         {
             var p = await db.Projects.Where(x => x.Id == projectId)
                 .Select(x => new ProjectResponse(x.Id, x.TeamId, x.Name, x.Description,
-                    db.ProjectMembers.Where(m => m.ProjectId == x.Id).Select(m => m.UserId).Distinct().Count(),
+                    db.ProjectMembers.EffectiveOnly().Where(m => m.ProjectId == x.Id).Select(m => m.UserId).Distinct().Count(),
                     db.Boards.Count(b => b.ProjectId == x.Id), x.CreatedAt))
                 .FirstOrDefaultAsync();
             return p is null ? ApiResults.NotFound(ErrorCodes.ProjectNotFound) : Results.Ok(p);
@@ -127,7 +127,7 @@ public static class ProjectEndpoints
             await db.SaveChangesAsync();
             await audit.AddAsync(BoardEndpoints.CurrentUserId(principal), p.TeamId, AuditActions.ProjectUpdated, "Project", p.Id, p.Name, null, p.Id);
             return Results.Ok(new ProjectResponse(p.Id, p.TeamId, p.Name, p.Description,
-                await db.ProjectMembers.Where(m => m.ProjectId == p.Id).Select(m => m.UserId).Distinct().CountAsync(),
+                await db.ProjectMembers.EffectiveOnly().Where(m => m.ProjectId == p.Id).Select(m => m.UserId).Distinct().CountAsync(),
                 await db.Boards.CountAsync(b => b.ProjectId == p.Id), p.CreatedAt));
         }).RequireAuthorization().RequireProjectPermission(PermissionCodes.ProjectEdit);
 
@@ -151,7 +151,7 @@ public static class ProjectEndpoints
         // 專案成員列（每位成員一列，Roles 與 RoleIds 聚合其多角色）
         app.MapGet("/api/projects/{projectId:guid}/members", async (Guid projectId, EntaskDbContext db) =>
         {
-            var rows = await db.ProjectMembers.Where(m => m.ProjectId == projectId)
+            var rows = await db.ProjectMembers.EffectiveOnly().Where(m => m.ProjectId == projectId)
                 .Select(m => new { m.UserId, m.RoleId, RoleName = m.Role.Name, RoleCode = m.Role.Code })
                 .ToListAsync();
             var userIds = rows.Select(r => r.UserId).Distinct().ToList();

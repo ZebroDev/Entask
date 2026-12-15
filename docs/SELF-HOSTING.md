@@ -328,6 +328,13 @@ The limits are per IP (a hashed partition of the client IP), not per account. Pe
 five failed logins, then 15 minutes — remains the password-guessing guard. If you run behind a
 proxy, configure `ForwardedHeaders` first (above); otherwise every client shares the proxy's bucket.
 
+`PUT /api/me/password` has a separate per-user throttle: after five failed current-password
+attempts within 15 minutes, further requests return `429` with `Retry-After`, and a successful
+change resets the counter. Its state is held in process memory: a restart resets it, and each
+application instance counts independently, so with *N* replicas a user can make up to
+5 × *N* failed current-password attempts per 15-minute window before further attempts are
+throttled. It is a per-process speed bump, not a global quota.
+
 ## 8. Troubleshooting
 
 These are the failures that do not announce themselves.

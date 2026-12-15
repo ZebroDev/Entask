@@ -6,6 +6,26 @@ All notable changes to Entask are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.16] - 2026-12-16
+
+### Security
+
+- Login requests with a missing or `null` password now return the same `401` response for
+  existing and unknown accounts instead of `500` for existing accounts.
+- Concurrent `PUT /api/me/password` requests for the same user are serialized, so a burst
+  cannot perform more than five failed current-password verifications within the throttle window.
+- Legacy cross-team project-member rows are ignored by project visibility, member counts,
+  assignment, copy, and report reads, and are deleted by the upgrade migration.
+
+### Changed
+
+- Runtime dependencies were updated to `Npgsql.EntityFrameworkCore.PostgreSQL` 10.0.4
+  and `Swashbuckle.AspNetCore` 10.3.1. CI actions were updated to `actions/checkout`
+  v7.0.1, `actions/setup-dotnet` v6.1.0, and `actions/setup-node` v7.2.0; the public
+  workflow also uses `gitleaks/gitleaks-action` v3.0.0. Test tooling was updated to
+  `coverlet.collector` 10.1.1, `Microsoft.AspNetCore.SignalR.Client` 10.0.16,
+  `Microsoft.NET.Test.Sdk` 17.14.2, and `xunit.runner.visualstudio` 3.1.5.
+
 ## [1.0.15] - 2026-12-14
 
 ### Security
@@ -22,12 +42,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project roles must be either global system templates or custom roles owned by the
   project's own team. Cross-team role bindings no longer contribute permissions, as
   defense in depth.
-- Avatar uploads accept files up to 6 MiB; the previous 5 MiB limit was being cut off by
-  the global 1 MiB request limit.
-- Password changes are throttled after 5 failed attempts per user within 15 minutes,
-  returning `429` with `Retry-After`; a successful change resets the counter.
-- Login takes the same path for unknown, locked, and disabled accounts, verifying against
-  a dummy hash so response timing does not reveal account state.
+- Avatar uploads still accept individual files up to 5 MiB. The multipart request body
+  limit is 6 MiB (the 5 MiB file cap plus 1 MiB of boundary and field headers), so the
+  5 MiB file limit is no longer cut off by the global 1 MiB request limit.
+- After 5 failed current-password attempts per user within 15 minutes, further
+  password-change requests return `429` with `Retry-After`; a successful change resets
+  the counter.
+- Login attempts for unknown, locked, and disabled accounts verify against a dummy hash
+  so they incur the same password-hash cost as a wrong-password attempt; response timing
+  does not reveal account state.
 
 ### Fixed
 
@@ -40,8 +63,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Notes
 
-- The only API contract changes are the stricter copy permissions and the new `429` on
-  password change.
+- API contract changes: copying a card, list, board, or project requires `project.edit`
+  on the source project; cross-team project copies no longer copy membership; role grants
+  must be subsets of the granter's effective permissions (administrators exempt); project
+  roles must be global system templates or custom roles owned by the project's team, and
+  cross-team role bindings no longer grant permissions; `PUT /api/me/password` returns
+  `429` with `Retry-After` for further attempts after 5 failed current-password attempts
+  within 15 minutes.
+- The password-change throttle is per process: counters live in memory, reset on restart,
+  and each instance counts independently, so N replicas allow up to N × 5 failed
+  current-password attempts per user per 15-minute window.
+- Upgrading removes existing cross-team project-role rows (a project member bound to a
+  custom role from a different team). The code no longer accepts or honours them, and the
+  startup migration deletes them so they cannot grant project visibility or card
+  assignment.
 
 ## [1.0.14] - 2026-12-13
 

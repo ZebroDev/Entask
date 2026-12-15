@@ -127,6 +127,10 @@ public static class UserEndpoints
 
             // N19（2026-12-13）：失敗導向的 per-user 限流。放在 ChangePasswordAsync **之前**
             // ——被擋下時不得再驗一次現行密碼，否則限流只擋到「回應」、擋不到猜測成本。
+            // 1.0.15 審查 Low：檢查與記錄之間隔著 await，併發請求會同時通過檢查再一起驗證
+            // ⇒ 同一窗內突刺超過 5 次。以 per-user 序列化租約包住「檢查 → 驗證 → 記錄」整段。
+            using var lease = await throttle.AcquireAsync(currentUser.Id);
+
             if (throttle.IsBlocked(currentUser.Id, out var retryAfterSeconds))
             {
                 http.Response.Headers.RetryAfter = retryAfterSeconds.ToString();

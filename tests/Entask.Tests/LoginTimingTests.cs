@@ -107,6 +107,28 @@ public class LoginTimingTests : IClassFixture<CountingHasherApiFactory>
     }
 
     [Fact]
+    public async Task NullPassword_UnknownAndExisting_BothPayOnePasswordVerification()
+    {
+        await CreateUserAsync("timing-null");
+
+        _factory.Hasher.Reset();
+        using (var unknown = await _client.PostAsync("/api/auth/login",
+            JsonContent.Create(new { username = "timing-null-nobody", password = (string?)null })))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, unknown.StatusCode);
+            Assert.Equal(1, _factory.Hasher.VerifyCalls);
+        }
+
+        _factory.Hasher.Reset();
+        using (var existing = await _client.PostAsync("/api/auth/login",
+            JsonContent.Create(new { username = "timing-null", password = (string?)null })))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, existing.StatusCode);
+            Assert.Equal(1, _factory.Hasher.VerifyCalls);
+        }
+    }
+
+    [Fact]
     public async Task WrongPassword_PaysOnePasswordVerification()
     {
         await CreateUserAsync("timing-wrong");

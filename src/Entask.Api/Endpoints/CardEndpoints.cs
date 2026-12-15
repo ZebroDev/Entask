@@ -217,7 +217,8 @@ public static class CardEndpoints
             var projectId = await db.Cards.Where(c => c.Id == cardId)
                 .Select(c => (Guid?)c.List.Board.ProjectId).FirstOrDefaultAsync();
             if (projectId is null) return ApiResults.NotFound(ErrorCodes.CardNotFound);
-            var memberIds = await db.ProjectMembers
+            // N17 縱深防禦（1.0.15 審查 Low）：跨團隊角色列不算專案成員，不得因此被指派卡片。
+            var memberIds = await db.ProjectMembers.EffectiveOnly()
                 .Where(m => m.ProjectId == projectId.Value && userIds.Contains(m.UserId))
                 .Select(m => m.UserId).Distinct().CountAsync();
             if (memberIds != userIds.Count)

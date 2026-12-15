@@ -72,7 +72,8 @@ public static class ReviewEndpoints
             // 嚴格驗整份清單的理由同 PUT .../members——而且這裡還多一個死結：待審查的卡片
             // 只有**被指派的審查者本人**能提交（admin 沒有豁免），留下非成員的審查者
             // 等於讓那張卡永遠送不出去。
-            var memberIds = await db.ProjectMembers
+            // N17 縱深防禦（1.0.15 審查 Low）：跨團隊角色列不算專案成員，不得因此被指派審查者。
+            var memberIds = await db.ProjectMembers.EffectiveOnly()
                 .Where(m => m.ProjectId == boardInfo.ProjectId && reviewerIds.Contains(m.UserId))
                 .Select(m => m.UserId).Distinct().CountAsync();
             if (memberIds != reviewerIds.Count)

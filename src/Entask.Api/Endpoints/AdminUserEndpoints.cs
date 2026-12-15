@@ -76,7 +76,7 @@ public static class AdminUserEndpoints
             var pendingReviews = await db.CardReviews
                 .CountAsync(r => r.ReviewerUserId == userId && r.Status == ReviewStatuses.Pending);
 
-            var projectMemberships = await db.ProjectMembers.CountAsync(m => m.UserId == userId);
+            var projectMemberships = await db.ProjectMembers.EffectiveOnly().CountAsync(m => m.UserId == userId);
             var teamMemberships = await db.TeamMembers.CountAsync(m => m.UserId == userId);
 
             return Results.Ok(new OffboardingResponse(openCards, pendingReviews,
