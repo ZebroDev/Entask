@@ -384,10 +384,13 @@ public static partial class TeamReportEndpoints
             List<Guid>? scopedTeamIds = null;
             if (currentUserId != userId && !isAdmin)
             {
+                // 1.0.16 審查：管理權限的來源只採計系統範本或成員所屬團隊的自訂角色
+                // （與 PermissionChecker 一致；跨團隊角色列不讓呼叫者取得團隊管理視角）。
                 var callerTeams = await db.TeamMembers
                     .Where(m => m.UserId == currentUserId &&
                                 m.Role.RolePermissions.Any(rp => rp.Permission.Code == PermissionCodes.TeamMemberManage ||
                                                                  rp.Permission.Code == PermissionCodes.TeamRoleManage))
+                    .EffectiveRoleOnly()
                     .Select(m => m.TeamId)
                     .ToListAsync();
                 var sharedTeamIds = new List<Guid>();

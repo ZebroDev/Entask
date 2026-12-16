@@ -129,7 +129,7 @@ public static class UserEndpoints
             // ——被擋下時不得再驗一次現行密碼，否則限流只擋到「回應」、擋不到猜測成本。
             // 1.0.15 審查 Low：檢查與記錄之間隔著 await，併發請求會同時通過檢查再一起驗證
             // ⇒ 同一窗內突刺超過 5 次。以 per-user 序列化租約包住「檢查 → 驗證 → 記錄」整段。
-            using var lease = await throttle.AcquireAsync(currentUser.Id);
+            using var lease = await throttle.AcquireAsync(currentUser.Id, http.RequestAborted);
 
             if (throttle.IsBlocked(currentUser.Id, out var retryAfterSeconds))
             {
@@ -137,7 +137,10 @@ public static class UserEndpoints
                 return ApiResults.TooManyRequests();
             }
 
-            var result = await userManager.ChangePasswordAsync(currentUser, req.CurrentPassword, req.NewPassword);
+            // 1.0.16 審查：currentPassword null 會在 PasswordHasher 拋 ArgumentNullException → 500。
+            // 正規化成空字串 ⇒ 走既有的 PasswordMismatch 400（並依規則消耗一次失敗額度）。
+            var result = await userManager.ChangePasswordAsync(
+                currentUser, req.CurrentPassword ?? string.Empty, req.NewPassword);
             if (!result.Succeeded)
             {
                 var e = result.Errors.First();

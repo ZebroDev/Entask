@@ -52,8 +52,10 @@ public static class TeamEndpoints
             }
 
             // 單查詢：成員 → 角色 → 權限碼（沿 PermissionChecker 既有關聯），in-memory 分組聯集
+            // 1.0.16 審查：只採計系統範本或成員所屬團隊的自訂角色（與 PermissionChecker 一致）。
             var rows = await db.TeamMembers
                 .Where(m => m.UserId == userId)
+                .EffectiveRoleOnly()
                 .Select(m => new
                 {
                     m.TeamId,
@@ -204,7 +206,9 @@ public static class TeamEndpoints
             if (!TimeZones.TryResolveOptional(req.TimeZoneId, out var tz))
                 return Results.BadRequest(new { code = ErrorCodes.TimeZoneInvalid, message = "時區識別碼無效" });
 
-            var user = await userManager.FindByNameAsync(req.Username);
+            // 1.0.16 審查：username null 會在 FindByNameAsync 拋 ArgumentNullException → 500；
+            // 正規化成空字串後找不到目標 ⇒ 走與未知使用者相同的泛用 400（M2）。
+            var user = await userManager.FindByNameAsync(req.Username ?? string.Empty);
             // M2（2026-12-13）：不存在／已停用／角色無效共用同一個 body（見
             // `MemberAssignmentErrors` 的檔頭）。
             if (user is null) return MemberAssignmentErrors.InvalidTarget();

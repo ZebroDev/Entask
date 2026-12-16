@@ -25,7 +25,7 @@ public static class ProjectEndpoints
             var projects = await db.Projects
                 .Where(p => isAdmin ||
                     db.ProjectMembers.EffectiveOnly().Any(m => m.ProjectId == p.Id && m.UserId == userId) ||
-                    db.TeamMembers.Any(m => m.TeamId == p.TeamId && m.UserId == userId &&
+                    db.TeamMembers.EffectiveRoleOnly().Any(m => m.TeamId == p.TeamId && m.UserId == userId &&
                         m.Role.RolePermissions.Any(rp =>
                             rp.Permission.Code.StartsWith("project.") ||
                             rp.Permission.Code.StartsWith("board.") ||

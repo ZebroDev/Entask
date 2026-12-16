@@ -32,8 +32,7 @@ public sealed class PasswordChangeThrottle
     private readonly TimeProvider _time;
     private readonly object _gate = new();
     private readonly Dictionary<Guid, Entry> _entries = [];
-    private readonly object _gatesLock = new();
-    private readonly Dictionary<Guid, Gate> _gates = [];
+    private readonly KeyedAsyncGate<Guid> _gates = new();
 
     public PasswordChangeThrottle(TimeProvider time) => _time = time;
 
@@ -41,42 +40,10 @@ public sealed class PasswordChangeThrottle
     /// 取得同一個使用者的驗證序列化租約（per-user，跨使用者互不阻塞）。
     /// 回傳的 <see cref="IDisposable"/> 在釋放時交還；呼叫端必須在 `using` 內做完
     /// `IsBlocked` → `ChangePasswordAsync` → `RecordFailure`／`Reset` 整段。
+    /// <paramref name="cancellationToken"/> 只取消等租約這一段（連線中止時不佔住佇列）。
     /// </summary>
-    public async Task<IDisposable> AcquireAsync(Guid userId)
-    {
-        Gate gate;
-        lock (_gatesLock)
-        {
-            if (!_gates.TryGetValue(userId, out gate!))
-            {
-                gate = new Gate();
-                _gates[userId] = gate;
-            }
-            gate.References++;
-        }
-
-        try
-        {
-            await gate.Semaphore.WaitAsync();
-        }
-        catch
-        {
-            ReleaseReference(userId, gate, releaseSemaphore: false);
-            throw;
-        }
-
-        return new GateReleaser(this, userId, gate);
-    }
-
-    private void ReleaseReference(Guid userId, Gate gate, bool releaseSemaphore)
-    {
-        if (releaseSemaphore) gate.Semaphore.Release();
-        lock (_gatesLock)
-        {
-            gate.References--;
-            if (gate.References == 0) _gates.Remove(userId);
-        }
-    }
+    public Task<IDisposable> AcquireAsync(Guid userId, CancellationToken cancellationToken = default)
+        => _gates.AcquireAsync(userId, cancellationToken);
 
     /// <summary>
     /// 這個使用者現在是否已被擋下。第二個參數是 `Retry-After` 的秒數（未擋下時為 0）。
@@ -131,21 +98,4 @@ public sealed class PasswordChangeThrottle
     }
 
     private readonly record struct Entry(int Failures, DateTimeOffset WindowStart);
-
-    private sealed class Gate
-    {
-        public readonly SemaphoreSlim Semaphore = new(1, 1);
-        public int References;
-    }
-
-    private sealed class GateReleaser(PasswordChangeThrottle owner, Guid userId, Gate gate) : IDisposable
-    {
-        private int _released;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _released, 1) == 0)
-                owner.ReleaseReference(userId, gate, releaseSemaphore: true);
-        }
-    }
 }

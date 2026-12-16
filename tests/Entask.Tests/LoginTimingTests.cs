@@ -17,17 +17,31 @@ namespace Entask.Tests;
 /// </summary>
 public sealed class CountingPasswordHasher : IPasswordHasher<ApplicationUser>
 {
+    private sealed class Counter
+    {
+        public int Value;
+    }
+
     private readonly PasswordHasher<ApplicationUser> _inner = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, Counter> _verifyByUser = new();
     private int _hashCalls;
     private int _verifyCalls;
 
     public int HashCalls => Volatile.Read(ref _hashCalls);
     public int VerifyCalls => Volatile.Read(ref _verifyCalls);
 
+    /// <summary>
+    /// 以使用者 Id 分開的驗證次數。LoginTimingEqualizer 的 dummy 驗證用的是
+    /// `new ApplicationUser()`（Id = Guid.Empty），可以與真實帳號分開。
+    /// </summary>
+    public int VerifyCallsFor(Guid userId)
+        => _verifyByUser.TryGetValue(userId, out var counter) ? Volatile.Read(ref counter.Value) : 0;
+
     public void Reset()
     {
         Interlocked.Exchange(ref _hashCalls, 0);
         Interlocked.Exchange(ref _verifyCalls, 0);
+        _verifyByUser.Clear();
     }
 
     public string HashPassword(ApplicationUser user, string password)
@@ -40,6 +54,8 @@ public sealed class CountingPasswordHasher : IPasswordHasher<ApplicationUser>
         ApplicationUser user, string hashedPassword, string providedPassword)
     {
         Interlocked.Increment(ref _verifyCalls);
+        var counter = _verifyByUser.GetOrAdd(user.Id, _ => new Counter());
+        Interlocked.Increment(ref counter.Value);
         return _inner.VerifyHashedPassword(user, hashedPassword, providedPassword);
     }
 }

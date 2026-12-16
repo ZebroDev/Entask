@@ -6,17 +6,40 @@ Entask 所有值得注意的變更都記錄在本檔。
 格式以 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 為基礎，
 且本專案遵循[語意化版本](https://semver.org/spec/v2.0.0.html)。
 
+## [1.0.17] - 2026-12-16
+
+### 安全性
+
+- `POST /api/auth/login` 與 `PUT /api/teams/{teamId}/members` 缺少 `username` 或傳入 `null`、`POST /api/auth/refresh` 缺少 `refreshToken` 或傳入 `null`、`PUT /api/me/password` 缺少 `currentPassword` 或傳入 `null` 時，改回既有的正常 `401`／`400` 回應，不再回 `500`。
+- `POST /api/auth/users` 缺少 `password` 或傳入 `null` 時，改回正常的 `400` 密碼驗證錯誤，不再回 `500`。
+- 同一帳號（username 正規化後）的登入嘗試以 per-process 序列化，單一實例上的併發錯誤密碼突刺在帳號鎖定生效前最多只會做五次密碼驗證。
+- `GET /api/me/work` 的指派卡片與待審清單套用與 `GET /api/projects` 相同的專案可見性規則，失去專案存取權的既有指派不再洩漏卡片、專案、看板或列表名稱。
+- 專案與團隊權限檢查（包含 `GET /api/teams/my-permissions` 與使用者績效報表的團隊範圍）忽略角色屬於其他團隊的團隊成員列。
+
+### 修正
+
+- `PUT /api/me/password` 等待另一請求的序列化租約時，會隨連線中止而停止等待。
+
+### 備註
+
+- 啟動 migration `RemoveOrphanCardAssignments` 會清理僅靠既有跨團隊專案成員列成立（或以其他方式已無有效專案存取權）的孤立卡片指派：刪除受影響的 `CardMembers` 列，保留仍具有效專案成員資格、在專案團隊有 `project.*`／`board.*`／`card.*` 權限角色、或具 admin claim（含改名前的 `taskify:admin` claim）的使用者；`CardReviews` 只軟刪現任 `pending` 列（設 `RemovedAt`），保留 approved／rejected 的審查歷史。Migration 在啟動時自動執行，沒有手動步驟；唯讀盤點 SQL（含這支 migration 不刪除的既有跨團隊團隊成員列）見 `docs/SELF-HOSTING.md` 第 6 節。
+- 登入的 per-account 序列化是 per-process：鎖在行程記憶體，每個實例各自序列化，N 個副本對同一帳號在鎖定生效前仍最多可做 N × 5 次密碼驗證。
+
 ## [1.0.16] - 2026-12-16
 
 ### 安全性
 
 - 登入請求缺少 `password` 或傳入 `null` 時，無論帳號是否存在都回相同的 `401` 回應，不再對存在的帳號回 `500`。
-- 同一使用者的 `PUT /api/me/password` 併發請求會序列化，即使同時送出多個請求，限流窗內最多只會進行五次現行密碼的失敗驗證。
-- 既有的跨團隊專案成員列不再被專案可見性、成員數、指派、複製與報表讀取採計，並由升級 migration 刪除。
+- 同一使用者的 `PUT /api/me/password` 併發請求以 per-process 方式序列化，單一實例內限流窗中最多只會進行五次現行密碼的失敗驗證。
+- 既有的跨團隊專案成員列不再被專案可見性、成員數與名冊、卡片成員與審查者檢查、複製、工作日誌專案範圍採計，並由升級 migration 刪除。
 
 ### 變更
 
 - 更新執行期依賴至 `Npgsql.EntityFrameworkCore.PostgreSQL` 10.0.4 與 `Swashbuckle.AspNetCore` 10.3.1；CI Actions 更新至 `actions/checkout` v7.0.1、`actions/setup-dotnet` v6.1.0、`actions/setup-node` v7.2.0，公開流程另更新 `gitleaks/gitleaks-action` v3.0.0；測試工具更新至 `coverlet.collector` 10.1.1、`Microsoft.AspNetCore.SignalR.Client` 10.0.16、`Microsoft.NET.Test.Sdk` 17.14.2、`xunit.runner.visualstudio` 3.1.5。
+
+### 備註
+
+- 升級時會刪除既有的跨團隊專案角色列（專案成員綁定其他團隊的自訂角色）。程式碼已不再接受或採計這些綁定，啟動時的 migration 會把它們刪除，避免繼續讓專案可見或被指派卡片。
 
 ## [1.0.15] - 2026-12-14
 
@@ -28,7 +51,7 @@ Entask 所有值得注意的變更都記錄在本檔。
 - 專案角色只接受全域系統樣板，或專案所屬團隊的自訂角色。跨團隊的角色綁定不再貢獻任何權限，作為縱深防禦。
 - 頭像上傳的**單檔**上限仍是 5 MiB；multipart 請求 body 的上限是 6 MiB（5 MiB 檔案上限 ＋ 1 MiB 的 boundary 與欄位標頭空間），所以 5 MiB 的檔案上限不再被全域 1 MiB 請求上限截掉。
 - 每使用者在 15 分鐘內現行密碼失敗 5 次後，後續的修改密碼請求會回 `429` 並帶 `Retry-After`；修改成功會歸零。
-- 帳號不存在、鎖定與停用的登入嘗試會以 dummy hash 驗證，付出與密碼錯誤相同的密碼雜湊成本（same password-hash cost）；回應時間不洩漏帳號狀態。
+- 帳號不存在、鎖定與停用的登入嘗試會以 dummy hash 驗證，付出與密碼錯誤相同的密碼雜湊成本（same password-hash cost）。
 
 ### 修正
 
@@ -42,7 +65,6 @@ Entask 所有值得注意的變更都記錄在本檔。
 
 - API 契約變更：複製卡片、列表、看板或專案時，來源專案要求 `project.edit`；跨團隊的專案複製不再搬移成員；角色授予必須是授予者有效權限的子集（管理員豁免）；專案角色只接受全域系統樣板或專案所屬團隊的自訂角色，跨團隊角色綁定不再授予權限；`PUT /api/me/password` 在 15 分鐘內現行密碼失敗 5 次後，後續請求回 `429` 並帶 `Retry-After`。
 - 修改密碼失敗限流是 per-process：計數存在行程記憶體，重啟即歸零；每個實例各自計數，N 個副本時每使用者每 15 分鐘窗最多可有 N × 5 次現行密碼失敗嘗試。
-- 升級時會刪除既有的跨團隊專案角色列（專案成員綁定其他團隊的自訂角色）。程式碼已不再接受或採計這些綁定，啟動時的 migration 會把它們刪除，避免繼續讓專案可見或被指派卡片。
 
 ## [1.0.14] - 2026-12-13
 

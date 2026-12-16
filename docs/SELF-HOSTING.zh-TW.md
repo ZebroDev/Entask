@@ -224,6 +224,97 @@ docker compose up -d --build
 （`src/Entask.Api/Program.cs`）。沒有另外的 migration 步驟，也沒有任何要對資料庫手動跑的
 東西。Migration 只會往前走，回到舊 commit 不會撤銷 schema 變更。
 
+啟動 migration `RemoveOrphanCardAssignments` 會清理僅靠既有跨團隊專案成員列成立（或以其他
+方式已無有效專案存取權）的孤立卡片指派：刪除受影響的 `CardMembers` 列，保留仍具有效專案
+成員資格、在專案團隊有含 `project.*`、`board.*` 或 `card.*` 權限角色、或具 admin claim 的
+使用者；`CardReviews` 只軟刪現任 `pending` 列（設 `RemovedAt`），approved 與 rejected 的
+審查歷史會保留。升級前可用下面這條唯讀查詢盤點會被移除了哪些資料（`card_member` 列會被
+刪除；`pending_review` 列會被軟刪；`cross_team_team_member` 是角色屬於其他團隊的既有團隊
+成員列——權限檢查與專案可見性已忽略它們，但這支 migration 不會刪除）：
+
+```sql
+WITH orphan_card_members AS (
+    SELECT cm."CardId", cm."UserId"
+    FROM "CardMembers" AS cm
+    JOIN "Cards" AS c ON c."Id" = cm."CardId"
+    JOIN "Lists" AS l ON l."Id" = c."ListId"
+    JOIN "Boards" AS b ON b."Id" = l."BoardId"
+    JOIN "Projects" AS p ON p."Id" = b."ProjectId"
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM "ProjectMembers" AS pm
+        JOIN "Roles" AS r ON r."Id" = pm."RoleId"
+        WHERE pm."ProjectId" = p."Id"
+          AND pm."UserId" = cm."UserId"
+          AND (r."TeamId" IS NULL OR r."TeamId" = p."TeamId"))
+      AND NOT EXISTS (
+        SELECT 1
+        FROM "TeamMembers" AS tm
+        JOIN "Roles" AS tr ON tr."Id" = tm."RoleId"
+        JOIN "RolePermissions" AS rp ON rp."RoleId" = tr."Id"
+        JOIN "Permissions" AS perm ON perm."Id" = rp."PermissionId"
+        WHERE tm."TeamId" = p."TeamId"
+          AND tm."UserId" = cm."UserId"
+          AND (tr."TeamId" IS NULL OR tr."TeamId" = tm."TeamId")
+          AND (perm."Code" LIKE 'project.%'
+               OR perm."Code" LIKE 'board.%'
+               OR perm."Code" LIKE 'card.%'))
+      AND NOT EXISTS (
+        SELECT 1
+        FROM "AspNetUserClaims" AS uc
+        WHERE uc."UserId" = cm."UserId"
+          AND ((uc."ClaimType" = 'entask:admin' AND uc."ClaimValue" = 'true')
+               OR uc."ClaimType" = 'taskify:admin')
+),
+orphan_pending_reviews AS (
+    SELECT cr."Id"
+    FROM "CardReviews" AS cr
+    JOIN "Cards" AS c ON c."Id" = cr."CardId"
+    JOIN "Lists" AS l ON l."Id" = c."ListId"
+    JOIN "Boards" AS b ON b."Id" = l."BoardId"
+    JOIN "Projects" AS p ON p."Id" = b."ProjectId"
+    WHERE cr."RemovedAt" IS NULL
+      AND cr."Status" = 'pending'
+      AND NOT EXISTS (
+        SELECT 1
+        FROM "ProjectMembers" AS pm
+        JOIN "Roles" AS r ON r."Id" = pm."RoleId"
+        WHERE pm."ProjectId" = p."Id"
+          AND pm."UserId" = cr."ReviewerUserId"
+          AND (r."TeamId" IS NULL OR r."TeamId" = p."TeamId"))
+      AND NOT EXISTS (
+        SELECT 1
+        FROM "TeamMembers" AS tm
+        JOIN "Roles" AS tr ON tr."Id" = tm."RoleId"
+        JOIN "RolePermissions" AS rp ON rp."RoleId" = tr."Id"
+        JOIN "Permissions" AS perm ON perm."Id" = rp."PermissionId"
+        WHERE tm."TeamId" = p."TeamId"
+          AND tm."UserId" = cr."ReviewerUserId"
+          AND (tr."TeamId" IS NULL OR tr."TeamId" = tm."TeamId")
+          AND (perm."Code" LIKE 'project.%'
+               OR perm."Code" LIKE 'board.%'
+               OR perm."Code" LIKE 'card.%'))
+      AND NOT EXISTS (
+        SELECT 1
+        FROM "AspNetUserClaims" AS uc
+        WHERE uc."UserId" = cr."ReviewerUserId"
+          AND ((uc."ClaimType" = 'entask:admin' AND uc."ClaimValue" = 'true')
+               OR uc."ClaimType" = 'taskify:admin')
+),
+cross_team_team_members AS (
+    SELECT tm."Id"
+    FROM "TeamMembers" AS tm
+    JOIN "Roles" AS r ON r."Id" = tm."RoleId"
+    WHERE r."TeamId" IS NOT NULL
+      AND r."TeamId" <> tm."TeamId"
+)
+SELECT 'card_member' AS kind, COUNT(*) AS rows FROM orphan_card_members
+UNION ALL
+SELECT 'pending_review', COUNT(*) FROM orphan_pending_reviews
+UNION ALL
+SELECT 'cross_team_team_member', COUNT(*) FROM cross_team_team_members;
+```
+
 升級前先備份（第 5 節），之後檢查 `curl http://localhost:8080/api/health`。建置本身與
 第 3 節是同一個：真的有東西變時是分鐘級，每一步都 `CACHED` 時是秒級。
 

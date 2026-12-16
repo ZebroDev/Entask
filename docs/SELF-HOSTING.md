@@ -245,6 +245,100 @@ before it starts serving (`src/Entask.Api/Program.cs`). There is no separate mig
 there is nothing to run against the database by hand. Migrations only move forward — going back to
 an older commit does not undo a schema change.
 
+The `RemoveOrphanCardAssignments` startup migration removes existing orphan card assignments that
+were held only through legacy cross-team project-member rows (or otherwise no longer have valid
+project access). It deletes the affected `CardMembers` rows; users with a valid project membership,
+a project-team role carrying `project.*`, `board.*`, or `card.*` permissions, or the admin claim are
+kept. For `CardReviews` it only soft-deletes active `pending` rows (sets `RemovedAt`); approved and
+rejected review history is preserved. To inspect what the migration will remove before upgrading,
+run this read-only query against the database (`card_member` rows will be deleted,
+`pending_review` rows will be soft-deleted, and `cross_team_team_member` counts legacy team-member
+rows whose role belongs to a different team — permission checks and project visibility already
+ignore them, but this migration does not delete them):
+
+```sql
+WITH orphan_card_members AS (
+    SELECT cm."CardId", cm."UserId"
+    FROM "CardMembers" AS cm
+    JOIN "Cards" AS c ON c."Id" = cm."CardId"
+    JOIN "Lists" AS l ON l."Id" = c."ListId"
+    JOIN "Boards" AS b ON b."Id" = l."BoardId"
+    JOIN "Projects" AS p ON p."Id" = b."ProjectId"
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM "ProjectMembers" AS pm
+        JOIN "Roles" AS r ON r."Id" = pm."RoleId"
+        WHERE pm."ProjectId" = p."Id"
+          AND pm."UserId" = cm."UserId"
+          AND (r."TeamId" IS NULL OR r."TeamId" = p."TeamId"))
+      AND NOT EXISTS (
+        SELECT 1
+        FROM "TeamMembers" AS tm
+        JOIN "Roles" AS tr ON tr."Id" = tm."RoleId"
+        JOIN "RolePermissions" AS rp ON rp."RoleId" = tr."Id"
+        JOIN "Permissions" AS perm ON perm."Id" = rp."PermissionId"
+        WHERE tm."TeamId" = p."TeamId"
+          AND tm."UserId" = cm."UserId"
+          AND (tr."TeamId" IS NULL OR tr."TeamId" = tm."TeamId")
+          AND (perm."Code" LIKE 'project.%'
+               OR perm."Code" LIKE 'board.%'
+               OR perm."Code" LIKE 'card.%'))
+      AND NOT EXISTS (
+        SELECT 1
+        FROM "AspNetUserClaims" AS uc
+        WHERE uc."UserId" = cm."UserId"
+          AND ((uc."ClaimType" = 'entask:admin' AND uc."ClaimValue" = 'true')
+               OR uc."ClaimType" = 'taskify:admin')
+),
+orphan_pending_reviews AS (
+    SELECT cr."Id"
+    FROM "CardReviews" AS cr
+    JOIN "Cards" AS c ON c."Id" = cr."CardId"
+    JOIN "Lists" AS l ON l."Id" = c."ListId"
+    JOIN "Boards" AS b ON b."Id" = l."BoardId"
+    JOIN "Projects" AS p ON p."Id" = b."ProjectId"
+    WHERE cr."RemovedAt" IS NULL
+      AND cr."Status" = 'pending'
+      AND NOT EXISTS (
+        SELECT 1
+        FROM "ProjectMembers" AS pm
+        JOIN "Roles" AS r ON r."Id" = pm."RoleId"
+        WHERE pm."ProjectId" = p."Id"
+          AND pm."UserId" = cr."ReviewerUserId"
+          AND (r."TeamId" IS NULL OR r."TeamId" = p."TeamId"))
+      AND NOT EXISTS (
+        SELECT 1
+        FROM "TeamMembers" AS tm
+        JOIN "Roles" AS tr ON tr."Id" = tm."RoleId"
+        JOIN "RolePermissions" AS rp ON rp."RoleId" = tr."Id"
+        JOIN "Permissions" AS perm ON perm."Id" = rp."PermissionId"
+        WHERE tm."TeamId" = p."TeamId"
+          AND tm."UserId" = cr."ReviewerUserId"
+          AND (tr."TeamId" IS NULL OR tr."TeamId" = tm."TeamId")
+          AND (perm."Code" LIKE 'project.%'
+               OR perm."Code" LIKE 'board.%'
+               OR perm."Code" LIKE 'card.%'))
+      AND NOT EXISTS (
+        SELECT 1
+        FROM "AspNetUserClaims" AS uc
+        WHERE uc."UserId" = cr."ReviewerUserId"
+          AND ((uc."ClaimType" = 'entask:admin' AND uc."ClaimValue" = 'true')
+               OR uc."ClaimType" = 'taskify:admin')
+),
+cross_team_team_members AS (
+    SELECT tm."Id"
+    FROM "TeamMembers" AS tm
+    JOIN "Roles" AS r ON r."Id" = tm."RoleId"
+    WHERE r."TeamId" IS NOT NULL
+      AND r."TeamId" <> tm."TeamId"
+)
+SELECT 'card_member' AS kind, COUNT(*) AS rows FROM orphan_card_members
+UNION ALL
+SELECT 'pending_review', COUNT(*) FROM orphan_pending_reviews
+UNION ALL
+SELECT 'cross_team_team_member', COUNT(*) FROM cross_team_team_members;
+```
+
 Take a backup (section 5) before an upgrade, then check `curl http://localhost:8080/api/health`
 afterwards. The build itself is the same build as in section 3: minutes when something actually
 changed, seconds when every step is `CACHED`.

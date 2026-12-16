@@ -26,6 +26,8 @@ public static class AuthEndpoints
             UserManager<ApplicationUser> userManager,
             JwtTokenService tokens,
             LoginTimingEqualizer timing,
+            LoginAccountGate loginGate,
+            ILookupNormalizer normalizer,
             HttpContext ctx) =>
         {
             // 1.0.15 審查 Low：非 nullable 的 record 參數仍可被 JSON「缺欄位／顯式 null」
@@ -33,12 +35,20 @@ public static class AuthEndpoints
             // 修法前不存在帳號走 Equalize（內部把 null 當空字串）回 401，存在帳號卻把 null
             // 交給 PasswordHasher 拋例外回 500 ⇒ 狀態碼 oracle。進 handler 先正規化，
             // 兩條路徑對同一個空字串各付一次雜湊驗證成本、共用同一個 401 body。
+            // 1.0.16 審查：`FindByNameAsync(null)` 會拋 ArgumentNullException ⇒ 同樣先正規化。
+            var username = req.Username ?? string.Empty;
             var password = req.Password ?? string.Empty;
+
+            // 1.0.16 審查：per-account 序列化（見 LoginAccountGate 摘要）。金鑰用正規化
+            // username、且在 FindByNameAsync **之前**取得租約 ⇒ 序列化區段內讀到的
+            // 鎖定狀態／失敗次數都是最新值，不會讓舊快照覆寫 AccessFailedCount。
+            var accountKey = normalizer.NormalizeName(username) ?? string.Empty;
+            using var lease = await loginGate.AcquireAsync(accountKey, ctx.RequestAborted);
 
             // 下面四條失敗路徑**必須共用同一個碼**（＝同一份 body）：分開就等於憑
             // 「哪一個 code」列舉帳號存不存在。登入頁的 catch 刻意不看 body 也是同一個理由。
             // 守門員是 AuthErrorBodyTests 那支「四條路徑逐位元相同」。
-            var user = await userManager.FindByNameAsync(req.Username);
+            var user = await userManager.FindByNameAsync(username);
             if (user is null)
             {
                 // 舊 M6（2026-12-13 修）：不存在也要付一次同參數的密碼雜湊，否則回應時間
@@ -84,6 +94,11 @@ public static class AuthEndpoints
 
         group.MapPost("/refresh", async (RefreshRequest req, JwtTokenService tokens, HttpContext ctx) =>
         {
+            // 1.0.16 審查：`refreshToken: null` 會在 `Encoding.UTF8.GetBytes(null)` 變成 500。
+            // 沒有 token 與查不到／已撤銷／已過期同一個 401（`auth.sessionInvalid`）。
+            if (string.IsNullOrEmpty(req.RefreshToken))
+                return ApiResults.Unauthorized(ErrorCodes.AuthSessionInvalid);
+
             // `sessionInvalid` 而不是自己一個碼：`JwtTokenService.RefreshAsync` 對「查不到／
             // 已撤銷／已過期」一律回 null，這一層分不出來——一個碼是它唯一誠實的解析度。
             var result = await tokens.RefreshAsync(req.RefreshToken, ctx.Connection.RemoteIpAddress?.ToString());
@@ -263,7 +278,9 @@ public static class AuthEndpoints
                 });
 
             var user = new ApplicationUser { UserName = req.Username, DisplayName = req.DisplayName };
-            var result = await userManager.CreateAsync(user, req.Password);
+            // 1.0.16 審查：password null 會在 Identity 的雜湊前拋 ArgumentNullException → 500；
+            // 正規化成空字串後由密碼驗證器回正常的 400 驗證錯誤。
+            var result = await userManager.CreateAsync(user, req.Password ?? string.Empty);
             if (!result.Succeeded)
             {
                 var e = result.Errors.First();

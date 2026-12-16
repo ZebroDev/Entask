@@ -72,6 +72,8 @@ builder.Services.AddScoped<JwtTokenService>();
 // - LoginTimingEqualizer：登入早退路徑的雜湊成本等化（舊 M6 時序 oracle）。
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton<PasswordChangeThrottle>();
+// 1.0.16 審查：登入的 per-account 序列化（per-process caveat 見 LoginAccountGate 摘要）。
+builder.Services.AddSingleton<LoginAccountGate>();
 // IPasswordHasher 是 scoped：singleton 只保存預先算好的 dummy hash，不持有 hasher。
 builder.Services.AddSingleton<LoginTimingEqualizer>(sp =>
 {

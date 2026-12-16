@@ -30,8 +30,10 @@ public class PermissionChecker : IPermissionChecker
         var cacheKey = $"perm:v{_version.Value}:{userId}:{teamId}";
         if (_cache.TryGetValue<HashSet<string>>(cacheKey, out var cached)) return cached!;
 
+        // 團隊角色聯集（1.0.16 審查縱深防禦）：只採計系統範本或**成員所屬團隊**的自訂角色。
         var codes = await _db.TeamMembers
             .Where(m => m.UserId == userId && m.TeamId == teamId)
+            .EffectiveRoleOnly()
             .SelectMany(m => m.Role.RolePermissions)
             .Select(rp => rp.Permission.Code)
             .Distinct()
@@ -71,9 +73,10 @@ public class PermissionChecker : IPermissionChecker
             .Distinct()
             .ToListAsync();
 
-        // 所屬團隊角色聯集（僅當使用者是該團隊成員）
+        // 所屬團隊角色聯集（僅當使用者是該團隊成員；只採計系統範本或該團隊的自訂角色）
         var teamCodes = await _db.TeamMembers
             .Where(m => m.UserId == userId && m.TeamId == project.TeamId)
+            .EffectiveRoleOnly()
             .SelectMany(m => m.Role.RolePermissions)
             .Select(rp => rp.Permission.Code)
             .Distinct()

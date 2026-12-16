@@ -97,4 +97,43 @@ public class PasswordChangeThrottleUnitTests
         Assert.True(throttle.IsBlocked(blocked, out _));
         Assert.False(throttle.IsBlocked(other, out _));
     }
+
+    [Fact]
+    public async Task AcquireAsync_AlreadyCanceledToken_ThrowsAndReleasesReference()
+    {
+        var (throttle, _) = Create();
+        var user = Guid.NewGuid();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => throttle.AcquireAsync(user, cts.Token));
+
+        // 取消沒有把參照計數留在字典裡：之後仍可正常取得租約。
+        using var lease = await throttle.AcquireAsync(user).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.NotNull(lease);
+    }
+
+    [Fact]
+    public async Task AcquireAsync_CanceledWhileWaiting_ThrowsAndReleasesReference()
+    {
+        var (throttle, _) = Create();
+        var user = Guid.NewGuid();
+        var held = await throttle.AcquireAsync(user);
+        try
+        {
+            using var cts = new CancellationTokenSource();
+            var waiting = throttle.AcquireAsync(user, cts.Token);
+            cts.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+        }
+        finally
+        {
+            held.Dispose();
+        }
+
+        using var next = await throttle.AcquireAsync(user).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.NotNull(next);
+    }
 }

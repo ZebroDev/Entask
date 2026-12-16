@@ -6,16 +6,59 @@ All notable changes to Entask are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.17] - 2026-12-16
+
+### Security
+
+- `POST /api/auth/login` and `PUT /api/teams/{teamId}/members` with a missing or `null`
+  username, `POST /api/auth/refresh` with a missing or `null` refresh token, and
+  `PUT /api/me/password` with a missing or `null` current password now return their
+  normal `401`/`400` responses instead of `500`.
+- `POST /api/auth/users` with a missing or `null` password now returns the normal `400`
+  password-validation error instead of `500`.
+- Login attempts for the same account (after username normalization) are serialized per
+  process, so a concurrent burst of wrong passwords cannot perform more than five password
+  verifications on one instance before the account locks.
+- `GET /api/me/work` now applies the same project-visibility rule as `GET /api/projects`
+  to assigned cards and pending reviews, so an assignment that no longer grants project
+  access no longer exposes card, project, board, or list names.
+- Project and team permission checks (including `GET /api/teams/my-permissions` and the
+  user performance report's team scope) ignore team-member rows whose role belongs to a
+  different team.
+
+### Fixed
+
+- A `PUT /api/me/password` request waiting for another request's serialization lease now
+  stops waiting when the client disconnects.
+
+### Notes
+
+- The startup migration `RemoveOrphanCardAssignments` removes existing orphan card
+  assignments that were held only through legacy cross-team project-member rows (or
+  otherwise no longer have valid project access). It deletes the affected `CardMembers`
+  rows; users with a valid project membership, a project-team role carrying `project.*`,
+  `board.*`, or `card.*` permissions, or the admin claim (including the pre-rename
+  `taskify:admin` claim) are kept. For `CardReviews` it
+  only soft-deletes active `pending` rows (sets `RemovedAt`); approved and rejected review
+  history is preserved. The migration runs automatically at startup with no manual step;
+  a read-only inventory query (including legacy cross-team team-member rows, which the
+  migration does not delete) is in `docs/SELF-HOSTING.md` section 6.
+- The login per-account serialization is per process: locks live in memory and each
+  instance serializes independently, so N replicas can still perform up to N × 5 password
+  verifications for one account before lockout takes effect.
+
 ## [1.0.16] - 2026-12-16
 
 ### Security
 
 - Login requests with a missing or `null` password now return the same `401` response for
   existing and unknown accounts instead of `500` for existing accounts.
-- Concurrent `PUT /api/me/password` requests for the same user are serialized, so a burst
-  cannot perform more than five failed current-password verifications within the throttle window.
-- Legacy cross-team project-member rows are ignored by project visibility, member counts,
-  assignment, copy, and report reads, and are deleted by the upgrade migration.
+- Concurrent `PUT /api/me/password` requests for the same user are serialized per process,
+  so within one instance a burst cannot perform more than five failed current-password
+  verifications within the throttle window.
+- Legacy cross-team project-member rows are ignored by project visibility, member counts
+  and rosters, card-assignee and reviewer checks, copy, and work-log project scopes, and
+  are deleted by the upgrade migration.
 
 ### Changed
 
@@ -25,6 +68,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workflow also uses `gitleaks/gitleaks-action` v3.0.0. Test tooling was updated to
   `coverlet.collector` 10.1.1, `Microsoft.AspNetCore.SignalR.Client` 10.0.16,
   `Microsoft.NET.Test.Sdk` 17.14.2, and `xunit.runner.visualstudio` 3.1.5.
+
+### Notes
+
+- Upgrading removes existing cross-team project-role rows (a project member bound to a
+  custom role from a different team). The code no longer accepts or honours them, and the
+  startup migration deletes them so they cannot grant project visibility or card
+  assignment.
 
 ## [1.0.15] - 2026-12-14
 
@@ -49,8 +99,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   password-change requests return `429` with `Retry-After`; a successful change resets
   the counter.
 - Login attempts for unknown, locked, and disabled accounts verify against a dummy hash
-  so they incur the same password-hash cost as a wrong-password attempt; response timing
-  does not reveal account state.
+  so they incur the same password-hash cost as a wrong-password attempt.
 
 ### Fixed
 
@@ -73,10 +122,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The password-change throttle is per process: counters live in memory, reset on restart,
   and each instance counts independently, so N replicas allow up to N × 5 failed
   current-password attempts per user per 15-minute window.
-- Upgrading removes existing cross-team project-role rows (a project member bound to a
-  custom role from a different team). The code no longer accepts or honours them, and the
-  startup migration deletes them so they cannot grant project visibility or card
-  assignment.
 
 ## [1.0.14] - 2026-12-13
 
