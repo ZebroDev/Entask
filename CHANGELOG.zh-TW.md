@@ -6,6 +6,12 @@ Entask 所有值得注意的變更都記錄在本檔。
 格式以 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 為基礎，
 且本專案遵循[語意化版本](https://semver.org/spec/v2.0.0.html)。
 
+## [1.0.20] - 2026-12-17
+
+### 變更
+
+- 更新執行期依賴 `Microsoft.Bcl.Cryptography` 至 11.0.1、測試工具 `Microsoft.NET.Test.Sdk` 至 18.13.0。
+
 ## [1.0.19] - 2026-12-17
 
 ### 變更
