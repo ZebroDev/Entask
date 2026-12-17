@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <ProjectReference Include="..\Entask.Core\Entask.Core.csproj" />
     <ProjectReference Include="..\Entask.Infrastructure\Entask.Infrastructure.csproj" />
   </ItemGroup>
