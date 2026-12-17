@@ -214,10 +214,10 @@ function ReportBody({ data, hasWindow }: { data: ProjectReportResponse; hasWindo
             <CheckCircle2 className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
+            <div className="text-2xl font-bold" data-testid="report-kpi-approval-value">
               {data.reviewStats.approvedCount + data.reviewStats.rejectedCount > 0
                 ? formatPercent(data.reviewStats.approvedCount / (data.reviewStats.approvedCount + data.reviewStats.rejectedCount))
-                : formatPercent(1)}
+                : "—"}
             </div>
             <p className="text-xs text-muted-foreground">{t("project:report.kpi.approval.hint", { pending: data.reviewStats.pendingCount, score: averageScore })}</p>
           </CardContent>

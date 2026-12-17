@@ -87,6 +87,8 @@ describe("ReportTab", () => {
     expect(screen.getAllByText("3").length).toBeGreaterThan(0);
     expect(screen.getByText("待審查 1")).toBeInTheDocument();
     expect(screen.getByText("通過 2")).toBeInTheDocument();
+    // 有已審查資料（通過 2、退回 0）時，審查通過率仍是百分比。
+    expect(screen.getByTestId("report-kpi-approval-value")).toHaveTextContent("100%");
     expect(screen.getByText("平均分 4.5")).toBeInTheDocument();
     expect(screen.getByText("卡一")).toBeInTheDocument();
     expect(screen.getByText("看板一")).toBeInTheDocument();
@@ -163,6 +165,10 @@ describe("ReportTab", () => {
     expect(screen.queryByText("尚無工時紀錄")).not.toBeInTheDocument();
     // 沒有審查紀錄時後端回 null；`—` 的判斷與格式化同在一行，兩者要一起驗。
     expect(screen.getByText("平均分 —")).toBeInTheDocument();
+    // 通過＋退回皆為 0 時沒有分母，通過率跟均分一樣顯示 `—`，不是 100%。
+    const approvalValue = screen.getByTestId("report-kpi-approval-value");
+    expect(approvalValue).toHaveTextContent("—");
+    expect(approvalValue).not.toHaveTextContent("100%");
 
     // 全期是退回今日視圖的出口，也是這一格的另一半。
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "all" } });

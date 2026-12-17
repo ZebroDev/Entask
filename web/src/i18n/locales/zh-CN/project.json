@@ -176,7 +176,6 @@
     "members": {
       "count_other": "{{count}} 位成员"
     },
-    "noDescription": "尚未提供项目描述",
     "noMember": {
       "description": "您目前尚未加入任何项目。请联系项目管理员或团队经理为您指派项目与工作任务。"
     },

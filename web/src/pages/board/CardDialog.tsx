@@ -630,15 +630,19 @@ export function CardDialog(props: CardDialogProps) {
               {t("common:action.copy")}
             </Button>
           )}
+          {/* 破壞性動作與封存／複製在視覺上分開：靠右獨立一組（換行時仍靠右），
+              兩段確認留在同一組內，不新增 modal。 */}
           {can("card.delete") && (
-            confirmDelete ? (
-              <span className="flex gap-1">
-                <Button variant="destructive" size="sm" onClick={() => deleteCard.mutate()}>{t("card:delete.confirm.action")}</Button>
-                <Button variant="outline" size="sm" onClick={() => setConfirmDelete(false)}>{t("common:action.cancel")}</Button>
-              </span>
-            ) : (
-              <Button variant="destructive" size="sm" onClick={() => setConfirmDelete(true)}>{t("common:action.delete")}</Button>
-            )
+            <div className="ml-auto flex items-center gap-1" data-testid="card-danger-actions">
+              {confirmDelete ? (
+                <>
+                  <Button variant="destructive" size="sm" onClick={() => deleteCard.mutate()}>{t("card:delete.confirm.action")}</Button>
+                  <Button variant="outline" size="sm" onClick={() => setConfirmDelete(false)}>{t("common:action.cancel")}</Button>
+                </>
+              ) : (
+                <Button variant="destructive" size="sm" onClick={() => setConfirmDelete(true)}>{t("common:action.delete")}</Button>
+              )}
+            </div>
           )}
         </div>
         {/* 條件掛載：關閉即卸載、重開即重新初始化（回到卡片現址），故不需要 reset effect。

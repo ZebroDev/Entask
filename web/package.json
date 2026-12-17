@@ -1,7 +1,7 @@
 {
   "name": "entask-web",
   "private": true,
-  "version": "1.0.17",
+  "version": "1.0.18",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -71,7 +71,7 @@
     "tailwindcss": "^3.4.19",
     "tailwindcss-animate": "^1.0.7",
     "typescript": "~6.0.2",
-    "vite": "^8.3.5",
+    "vite": "^8.4.4",
     "vitest": "^4.1.10"
   },
   "overrides": {

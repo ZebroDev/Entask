@@ -9,7 +9,7 @@
 // 由共用模組轉出不會生效；漏掉其中一段的失敗方式可能是靜默的（查詢落到真實 api）。
 // 共用 fixture 與 render 路徑在 `./card-dialog-test-utils`。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { CardResponse } from "@/lib/board-types";
@@ -727,5 +727,40 @@ describe("CardDialog 複製入口的來源權限（N15(b)）", () => {
     });
     renderDialog();
     expect(await screen.findByRole("button", { name: "複製" })).toBeInTheDocument();
+  });
+});
+
+describe("CardDialog 刪除動作與其他動作視覺分隔", () => {
+  it("刪除按鈕與兩段確認都在獨立的右側群組，封存／複製不在該群組", async () => {
+    const { api } = await import("@/lib/api");
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === "/cards/c1") return Promise.resolve({ data: cardFixture });
+      if (url === "/projects/p1/permissions/mine")
+        return Promise.resolve({
+          data: ["card.read", "card.edit", "card.create", "project.edit", "card.delete"],
+        });
+      if (url === "/projects/p1/members") return Promise.resolve({ data: [] });
+      if (url === "/boards/b1/labels") return Promise.resolve({ data: [] });
+      return Promise.resolve({ data: [] });
+    });
+    renderDialog();
+
+    const deleteButton = await screen.findByRole("button", { name: "刪除" });
+    const archiveButton = screen.getByRole("button", { name: "封存" });
+    const copyButton = screen.getByRole("button", { name: "複製" });
+    const dangerGroup = screen.getByTestId("card-danger-actions");
+    expect(within(dangerGroup).getByRole("button", { name: "刪除" })).toBe(deleteButton);
+    expect(within(dangerGroup).queryByRole("button", { name: "封存" })).toBeNull();
+    expect(within(dangerGroup).queryByRole("button", { name: "複製" })).toBeNull();
+    // 封存與複製留在原本那一列，不在破壞性動作群組內。
+    expect(archiveButton.closest("[data-testid='card-danger-actions']")).toBeNull();
+    expect(copyButton.closest("[data-testid='card-danger-actions']")).toBeNull();
+
+    fireEvent.click(deleteButton);
+    expect(within(dangerGroup).getByRole("button", { name: "確認刪除" })).toBeInTheDocument();
+    expect(within(dangerGroup).getByRole("button", { name: "取消" })).toBeInTheDocument();
+
+    fireEvent.click(within(dangerGroup).getByRole("button", { name: "取消" }));
+    expect(within(dangerGroup).getByRole("button", { name: "刪除" })).toBeInTheDocument();
   });
 });

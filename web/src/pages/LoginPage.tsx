@@ -10,15 +10,36 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Layers, Loader2, Sparkles, KeyRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SOURCE_URL } from "@/lib/source-offer";
+import { setLocale } from "@/i18n";
+import { explicitLocale } from "@/i18n/detect";
+import {
+  LOCALE_ENDONYMS,
+  PSEUDO_LOCALE_LABEL,
+  SELECTABLE_PSEUDO_LOCALE,
+  SUPPORTED_LOCALES,
+} from "@/i18n/locales";
 
 export function LoginPage() {
-  const { t } = useTranslation(["common", "auth", "error"]);
+  const { t } = useTranslation(["common", "auth", "error", "me"]);
   const login = useAuth((s) => s.login);
   const navigate = useNavigate();
   const location = useLocation();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  // 與 UserSettingsDialog 同一套兩狀態契約（R6）：「跟隨瀏覽器」＝null（localStorage
+  // 沒有鍵），明確指定＝語系碼。dev 偽語系只在 dev 建置出現（release 由常數折疊掉）。
+  const [localeChoice, setLocaleChoice] = useState<string | null>(() => {
+    const stored = explicitLocale();
+    if (stored === null) return null;
+    return stored === SELECTABLE_PSEUDO_LOCALE || SUPPORTED_LOCALES.includes(stored) ? stored : null;
+  });
+
+  const handleLocaleChange = (value: string) => {
+    const next = value === "" ? null : value;
+    setLocaleChoice(next);
+    void setLocale(next);
+  };
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,6 +71,27 @@ export function LoginPage() {
     <div className="relative flex min-h-screen items-center justify-center p-4 bg-background overflow-hidden">
       {/* Ambient background glow */}
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(120,119,198,0.15),rgba(255,255,255,0))] dark:bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(120,119,198,0.25),rgba(0,0,0,0))] pointer-events-none" />
+
+      {/* 語言切換：登入前就能選，不必先登入再進設定。 */}
+      <div className="absolute right-4 top-4 z-10">
+        <label htmlFor="login-locale" className="sr-only">{t("me:settings.language.label")}</label>
+        <select
+          id="login-locale"
+          value={localeChoice ?? ""}
+          onChange={(e) => handleLocaleChange(e.target.value)}
+          className="h-8 rounded-md border border-border/70 bg-background/80 px-2 text-xs text-muted-foreground shadow-sm backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-ring"
+        >
+          <option value="">{t("me:settings.language.browser")}</option>
+          {SUPPORTED_LOCALES.map((code) => (
+            <option key={code} value={code}>
+              {LOCALE_ENDONYMS[code] ?? code}
+            </option>
+          ))}
+          {PSEUDO_LOCALE_LABEL !== null && (
+            <option value={SELECTABLE_PSEUDO_LOCALE ?? ""}>{PSEUDO_LOCALE_LABEL}</option>
+          )}
+        </select>
+      </div>
 
       <div className="relative w-full max-w-[400px] space-y-6">
         {/* Brand Header */}

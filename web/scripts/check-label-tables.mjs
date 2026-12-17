@@ -185,6 +185,7 @@ const TABLES = [
     //
     // 這一張的識別碼**不存在於資料庫**——`PermissionCategories` 是純契約檔，值由
     // 「權限碼的第一段」推導而來（`card.effort.update` → `card`）。前端 `RoleEditDialog`
+    // （2026-12-17 起函式抽到 `src/lib/permission-labels.ts`，與 TeamRolesTab 共用）
     // 原本拿後端 `PermissionDto.category`（寫進 DB 的中文顯示字）當 reduce 的鍵，
     // 那在 P-C 把權限目錄在地化之後會讓**鍵跟著語系跑**（切一次語系多一組分組）。
     //
@@ -192,7 +193,7 @@ const TABLES = [
     // 另一半：後端宣告的分類集合與前端 switch 的 case 集合必須相等。
     name: "權限分類",
     source: "src/Entask.Core/PermissionCategories.cs",
-    table: "src/pages/team/RoleEditDialog.tsx",
+    table: "src/lib/permission-labels.ts",
     arrayConst: null,
     ns: "team",
     keyPrefix: "permissionCategory",
@@ -222,7 +223,8 @@ const TABLES = [
   {
     // 第九張（2026-09-15，P-C Followups）。
     //
-    // 這一張的症狀是**全庫最後一處「直接渲染後端顯示字」**：`RoleEditDialog` 把
+    // 這一張的症狀是**全庫最後一處「直接渲染後端顯示字」**：`RoleEditDialog`（2026-12-17
+    // 起函式抽到 `src/lib/permission-labels.ts`）把
     // `PermissionDto.description`（資料庫種子裡的中文）印在權限碼右邊。F4 已經處理掉
     // `category`（改用權限碼的第一段分組），`description` 是剩下的那一半。
     //
@@ -235,7 +237,7 @@ const TABLES = [
     // 這個**另一個**詞彙表，與權限碼不是同一件事。
     name: "權限說明",
     source: "src/Entask.Core/PermissionCodes.cs",
-    table: "src/pages/team/RoleEditDialog.tsx",
+    table: "src/lib/permission-labels.ts",
     arrayConst: null,
     allowedPrefixes: ["permission:"],
   },
@@ -469,7 +471,8 @@ for (const spec of TABLES) {
   const backendSet = new Set(backend);
 
   // 這一張表自己的表項。整檔掃到的 case 要按各自的 key 空間歸屬，不能全數算在每一張表
-  // 頭上——**一支檔案可以裝兩張表**：`RoleEditDialog.tsx` 同時有權限分類與權限說明兩個
+  // 頭上——**一支檔案可以裝兩張表**：`permission-labels.ts`（2026-12-17 前在
+  // `RoleEditDialog.tsx`）同時有權限分類與權限說明兩個
   // switch，`notification-text.ts` 同時有標題與內文兩個（後者是第十張表刻意的一個表項，
   // 見該表註解）。少了這一層，同一支檔案的兩張表會互相吃掉對方的 case：第七張把 22 條
   // `permission:*` 當成自己的、第九張把 6 條 `team:permissionCategory.*` 當成自己的，
@@ -484,7 +487,7 @@ for (const spec of TABLES) {
   const frontendSet = new Set(pairs.map((p) => p.value));
 
   // 供檢查 8 用。只在有 scope 時記錄——沒有 scope 的表掃的是整檔，兩張這種表在同一支檔案裡
-  // 本來就是常態（`RoleEditDialog`、`notification-text`），把它們拿來互比會是誤報的來源。
+  // 本來就是常態（`permission-labels.ts`、`notification-text`），把它們拿來互比會是誤報的來源。
   if (spec.scope && scopeLine !== null) {
     const entries = scopedByFile.get(spec.table) ?? [];
     entries.push({ scope: spec.scope, scopeLine, map: new Map(pairs.map((p) => [p.value, p.key])) });
@@ -607,7 +610,7 @@ for (const spec of TABLES) {
 // key 也不在 `team:report.rating.` 之下——檢查 1～6 全都看不到它。2026-09-16 A/B 實測：
 // `e30b95b` 之前是 2 項錯誤，之後是 exit 0、沒有任何訊息。
 //
-// **按檔案算聯集、不按表算**：按表算的話，`RoleEditDialog` 的兩張表會各自把對方沒認領的
+// **按檔案算聯集、不按表算**：按表算的話，`permission-labels.ts` 的兩張表會各自把對方沒認領的
 // 表項報成孤兒——那正是 `e30b95b` 要修的病，只是換一個症狀種回來。
 for (const [table, scanned] of scannedByFile) {
   const claimed = claimedByFile.get(table) ?? new Set();

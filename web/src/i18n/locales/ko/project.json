@@ -176,7 +176,6 @@
     "members": {
       "count_other": "멤버 {{count}}명"
     },
-    "noDescription": "프로젝트 설명이 아직 없습니다",
     "noMember": {
       "description": "현재 어떤 프로젝트에도 참여하고 있지 않습니다. 프로젝트 관리자 또는 팀 매니저에게 프로젝트와 작업 할당을 요청하십시오."
     },

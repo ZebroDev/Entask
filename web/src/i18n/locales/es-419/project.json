@@ -180,7 +180,6 @@
       "count_many": "{{count}} de miembros",
       "count_other": "{{count}} miembros"
     },
-    "noDescription": "Este proyecto aún no tiene descripción",
     "noMember": {
       "description": "Todavía no perteneces a ningún proyecto. Pide a un administrador del proyecto o al gerente del equipo que te asigne proyectos y tareas."
     },

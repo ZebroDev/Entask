@@ -44,6 +44,33 @@ describe("ProjectsPage", () => {
     expect(await screen.findByText("測試專案")).toBeInTheDocument();
   });
 
+  it("專案沒有描述或只有空白時不渲染占位句，也不留下空的描述段落", async () => {
+    const { api } = await import("@/lib/api");
+    vi.mocked(api.get).mockResolvedValue({
+      data: [
+        { id: "p1", teamId: "t1", name: "測試專案", description: null, memberCount: 1, boardCount: 0, createdAt: "2026-08-15T00:00:00Z" },
+        { id: "p2", teamId: "t1", name: "空白描述專案", description: "   ", memberCount: 1, boardCount: 0, createdAt: "2026-08-15T00:00:00Z" },
+      ],
+    });
+    renderPage();
+    const card = (await screen.findByText("測試專案")).closest("a") as HTMLElement;
+    const blankCard = screen.getByText("空白描述專案").closest("a") as HTMLElement;
+    // 不靠特定譯文斷言：占位句若回來，就算語系檔沒了 key 也會多出一個 <p>。
+    expect(card.querySelector("p")).toBeNull();
+    expect(within(card).queryByText("尚未提供專案描述")).not.toBeInTheDocument();
+    expect(blankCard.querySelector("p")).toBeNull();
+  });
+
+  it("專案有描述時仍正常顯示", async () => {
+    const { api } = await import("@/lib/api");
+    vi.mocked(api.get).mockResolvedValue({
+      data: [{ id: "p1", teamId: "t1", name: "測試專案", description: "這是專案描述", memberCount: 2, boardCount: 1, createdAt: "2026-08-15T00:00:00Z" }],
+    });
+    renderPage();
+    const card = (await screen.findByText("測試專案")).closest("a") as HTMLElement;
+    expect(within(card).getByText("這是專案描述")).toBeInTheDocument();
+  });
+
   it("有 project.create 權限時顯示建立專案按鈕", async () => {
     const { api } = await import("@/lib/api");
     vi.mocked(api.get).mockImplementation((url: string) => {

@@ -78,11 +78,9 @@ export function ProjectsPage() {
                 </div>
               </CardHeader>
               <CardContent className="text-xs text-muted-foreground space-y-2">
-                {p.description ? (
-                  <p className="line-clamp-2 leading-relaxed">{p.description}</p>
-                ) : (
-                  <p className="italic text-muted-foreground/60">{t("project:list.noDescription")}</p>
-                )}
+                {p.description?.trim() ? (
+                  <p className="line-clamp-2 leading-relaxed">{p.description.trim()}</p>
+                ) : null}
                 <div className="flex items-center gap-3 pt-2 border-t text-[11px]">
                   <span className="flex items-center gap-1 font-medium text-foreground">
                     <KanbanSquare className="h-3 w-3 text-muted-foreground" />

@@ -1,8 +1,9 @@
-﻿import { useEffect, useState, useRef } from "react";
+﻿import { useEffect, useRef } from "react";
 import { HubConnectionState } from "@microsoft/signalr";
 import { usePresenceStore, getCollaborationHub } from "@/lib/collaboration";
 import { useAuth } from "@/stores/auth";
-import { WifiOff, Loader2, CheckCircle2, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
+import { WifiOff, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "react-i18next";
 
@@ -10,22 +11,21 @@ export function ConnectionBanner() {
   const { t } = useTranslation(["common"]);
   const connectionState = usePresenceStore((state) => state.connectionState);
   const user = useAuth((state) => state.user);
-  const [showRestored, setShowRestored] = useState(false);
   const prevRef = useRef(connectionState);
 
   useEffect(() => {
-    // Detect reconnection transition
+    const prev = prevRef.current;
+    prevRef.current = connectionState;
+    // Detect reconnection transition. 恢復通知走 toast（不佔版面、不推擠內容），
+    // 中斷／離線的持續狀態仍由下方的 flow 橫幅承擔。
     if (
-      (prevRef.current === HubConnectionState.Reconnecting ||
-        prevRef.current === HubConnectionState.Disconnected) &&
+      user &&
+      (prev === HubConnectionState.Reconnecting || prev === HubConnectionState.Disconnected) &&
       connectionState === HubConnectionState.Connected
     ) {
-      setShowRestored(true);
-      const timer = setTimeout(() => setShowRestored(false), 3500);
-      return () => clearTimeout(timer);
+      toast.success(t("common:connection.restored"));
     }
-    prevRef.current = connectionState;
-  }, [connectionState]);
+  }, [connectionState, user, t]);
 
   if (!user) return null;
 
@@ -61,18 +61,6 @@ export function ConnectionBanner() {
           <RefreshCw className="h-2.5 w-2.5" />
           {t("common:connection.retry.action")}
         </Button>
-      </div>
-    );
-  }
-
-  if (showRestored) {
-    return (
-      <div
-        role="status"
-        className="w-full bg-green-600/10 border-b border-green-600/20 text-green-700 dark:text-green-400 px-4 py-1.5 text-xs font-medium flex items-center justify-center gap-2 animate-in slide-in-from-top duration-200"
-      >
-        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-green-600" />
-        <span>{t("common:connection.restored")}</span>
       </div>
     );
   }

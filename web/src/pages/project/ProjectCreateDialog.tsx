@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
+import { useAuth } from "@/stores/auth";
 import { localTimeZoneId } from "@/lib/local-day";
 import { apiErrorMessage } from "@/lib/utils";
 import type { ProjectResponse } from "@/lib/board-types";
@@ -27,6 +28,9 @@ export function ProjectCreateDialog({ open, onOpenChange, onCreated }: Props) {
   const [name, setName] = useState("");
   const [teamId, setTeamId] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const currentTeamId = useAuth((s) => s.teamId);
+  const initializedForOpen = useRef(false);
+  const userTouchedTeam = useRef(false);
 
   // 有 project.create 權限的團隊（#24：單次 bulk 權限請求取代每團隊 1+N）
   const permissions = useQuery({
@@ -44,6 +48,32 @@ export function ProjectCreateDialog({ open, onOpenChange, onCreated }: Props) {
     },
     enabled: open,
   });
+
+  // 開啟對話框時預選團隊（每次開啟只初始化一次，之後使用者手動改選不被覆寫）：
+  // 目前團隊可建立就選它；否則若恰有一個可建立的團隊就選它；多個才留給使用者選。
+  // 關閉時清空選取與旗標，避免重開時殘留上一次的團隊（尤其查詢失敗時）。
+  // 等查詢落地且不在重取中（`!isFetching`）才初始化：快取資料可能已過期，重取完成
+  // 後以最新清單為準；使用者若已手選則不覆寫。
+  useEffect(() => {
+    if (!open) {
+      initializedForOpen.current = false;
+      userTouchedTeam.current = false;
+      setTeamId("");
+      return;
+    }
+    if (initializedForOpen.current) return;
+    if (!permissions.isSuccess || permissions.isFetching) return;
+    initializedForOpen.current = true;
+    if (userTouchedTeam.current) return;
+    const eligible = permissions.data ?? [];
+    if (currentTeamId && eligible.some((team) => team.id === currentTeamId)) {
+      setTeamId(currentTeamId);
+    } else if (eligible.length === 1) {
+      setTeamId(eligible[0].id);
+    } else {
+      setTeamId("");
+    }
+  }, [open, permissions.isSuccess, permissions.isFetching, permissions.data, currentTeamId]);
 
   const submit = async () => {
     if (!name.trim()) {
@@ -83,7 +113,10 @@ export function ProjectCreateDialog({ open, onOpenChange, onCreated }: Props) {
             <Label htmlFor="project-team">{t("project:create.team.label")}</Label>
             <Select
               value={teamId === "" ? "__none__" : teamId}
-              onValueChange={(v) => setTeamId(v === "__none__" ? "" : v)}
+              onValueChange={(v) => {
+                userTouchedTeam.current = true;
+                setTeamId(v === "__none__" ? "" : v);
+              }}
             >
               <SelectTrigger id="project-team" className="w-full rounded-md border p-2">
                 <SelectValue placeholder={t("common:select.placeholder")} />

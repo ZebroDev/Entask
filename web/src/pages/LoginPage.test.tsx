@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { toast } from "sonner";
 import { LoginPage } from "./LoginPage";
 import { useAuth } from "@/stores/auth";
+import i18n, { setLocale } from "@/i18n";
+import { LOCALE_STORAGE_KEY } from "@/lib/storage-keys";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
@@ -27,9 +29,13 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-afterEach(() => {
-  // 語系以外的 env 由本檔自己收乾淨——setup.ts 只還原 locale。
+afterEach(async () => {
+  // 語系以外的 env 由本檔自己收乾淨；locale 也在這裡還原（含 localStorage 鍵），
+  // 不讓某一支測試切過語系後，後面的測試靠 setup.ts 的下一輪 beforeEach 才救回來。
   vi.unstubAllEnvs();
+  await act(async () => {
+    await setLocale(null);
+  });
 });
 
 describe("LoginPage 展示帳號填入", () => {
@@ -97,6 +103,46 @@ describe("LoginPage 的錯誤訊息", () => {
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith("登入失敗，請檢查帳號密碼")
     );
+  });
+});
+
+describe("LoginPage 的語言切換", () => {
+  it("登入頁即可切換語系，立即套用並寫入 localStorage", async () => {
+    renderLogin();
+
+    const select = screen.getByRole("combobox", { name: "介面語言" });
+    expect(screen.getByRole("option", { name: "English" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "跟隨瀏覽器" })).toBeInTheDocument();
+
+    fireEvent.change(select, { target: { value: "en" } });
+
+    await waitFor(() => expect(i18n.resolvedLanguage).toBe("en"));
+    expect(document.documentElement.lang).toBe("en");
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en");
+    // 畫面文案跟著切換（不是只改選單的 value）。
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+  });
+
+  it("選回跟隨瀏覽器會刪除明確語系鍵（不是存 null 字串）", async () => {
+    renderLogin();
+
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "ja" } });
+    await waitFor(() => expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("ja"));
+
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "" } });
+
+    await waitFor(() => expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBeNull());
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).not.toBe("null");
+    expect(i18n.resolvedLanguage).toBe("zh-TW");
+  });
+
+  it("dev 建置會認得已存的偽語系選擇（與設定頁相同）", () => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, "en-XA");
+    renderLogin();
+
+    const select = screen.getByRole("combobox") as HTMLSelectElement;
+    expect(select.value).toBe("en-XA");
+    expect(screen.getByRole("option", { name: "Pseudo (en-XA)" })).toBeInTheDocument();
   });
 });
 

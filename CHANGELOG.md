@@ -6,6 +6,30 @@ All notable changes to Entask are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.18] - 2026-12-17
+
+### Security
+
+- Updated the development server dependency `vite` to 8.4.4 to address CVE-2026-140097
+  (affected versions 8.3.0 through 8.3.6 when the Vite dev server is exposed to the network).
+
+### Fixed
+
+- Project report: when there are no reviewed cards, the review approval rate now shows "—"
+  instead of 100%.
+- New project dialog: the team selector now preselects the current team (or the only team
+  in which the user can create projects), without overriding a manual selection and
+  resetting when the dialog is reopened.
+- Team roles: permission codes in the roles list are now shown with localized names (the
+  raw code remains in the tooltip).
+- Connection banner: when a signed-in user regains the connection, a toast is shown instead
+  of the green flow banner; the reconnecting and disconnected banners are unchanged.
+- Login page: added a language selector in the top-right corner (follow browser / six
+  locales).
+- Project cards: empty or whitespace-only descriptions no longer render a placeholder.
+- Card dialog: the delete button and its confirmation actions are now visually separated on
+  the right.
+
 ## [1.0.17] - 2026-12-16
 
 ### Security

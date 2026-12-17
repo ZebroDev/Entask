@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { serverMessage } from "@/lib/error-messages";
 import { roleNameLabel } from "@/lib/role-labels";
+import { permissionLabel } from "@/lib/permission-labels";
 import { usePermissions } from "@/hooks/use-permissions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -58,8 +59,20 @@ export function TeamRolesTab({ teamId }: { teamId: string }) {
                 {roleNameLabel(r.code, r.name)}
                 {r.isSystem ? <Badge variant="outline">{t("team:role.system.badge")}</Badge> : <Badge>{t("team:role.custom.badge")}</Badge>}
               </div>
-              {/* 同 CustomFieldsTab 的清單分隔符：走語系檔，不用 Intl.ListFormat */}
-              <div className="text-xs text-muted-foreground">{r.permissionCodes.join(t("common:separator.list"))}</div>
+              {/* 權限碼經 permissionLabel 在地化；原始碼留在 title 供對照 API 與錯誤訊息。
+                  名稱之間保留語系檔的文字分隔符（螢幕閱讀器與複製貼上可讀）。
+                  認不得的碼（後端新增、前端未跟上）退回原始碼，不顯示空白。 */}
+              <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs text-muted-foreground">
+                {r.permissionCodes.map((code, index) => {
+                  const label = permissionLabel(code) || code;
+                  return (
+                    <Fragment key={code}>
+                      {index > 0 && <span>{t("common:separator.list")}</span>}
+                      <span title={code}>{label}</span>
+                    </Fragment>
+                  );
+                })}
+              </div>
             </div>
             {!r.isSystem && canManage && (
               <div className="flex gap-2">
