@@ -2,9 +2,11 @@
 //
 // SUPPORTED_LOCALES 與 PSEUDO_LOCALE 刻意分開，且前者永遠不得包含後者：
 // 偽語系的語言碼是 en-XA，語言主標籤與英文相同。一旦它進了匹配用的支援清單，
-// 每一個英文瀏覽器（navigator.languages 為 en-US 等）都會命中它——整個 app 變成
-// 偽語系。它只能是「明確指定」才到得了的狀態。見 detect.ts 的 resolveLocale，
-// 以及 detect.test.ts 裡釘住這個理由的測試。
+// 帶著 en-XA 的候選（已存的明確指定、或真的回報 en-XA 的瀏覽器）就會精確命中
+// 偽語系——而它只能是「明確指定」才到得了的狀態（release 沒有偽語系資源）。
+// （0.9.0 的 intl-localematcher 甚至會讓 en-GB 被偽語系搶走；0.10.4 起 en-GB 落到
+// en，但不變量仍靠清單分開守住，不依賴第三方程式庫的匹配細節。）
+// 見 detect.ts 的 resolveLocale，以及 detect.test.ts 裡釘住這個理由的測試。
 //
 // P-B2 起是 ["zh-TW", "en"]；2026-09-16 加入 zh-CN（第三語系，由 zh-TW 逐條轉換＋審閱
 // 產生，譯文尚未經母語者審閱，性質見 locales/zh-CN/README.md）；2026-09-20 加入 es-419

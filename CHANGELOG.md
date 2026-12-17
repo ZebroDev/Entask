@@ -6,6 +6,14 @@ All notable changes to Entask are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.19] - 2026-12-17
+
+### Changed
+
+- Updated web dependencies (npm minor/patch group, 27 packages): React and React DOM 19.3.1,
+  Radix UI primitives, TanStack Query 5.108.7, axios 1.22.0, lucide-react 1.91.0, recharts
+  3.11.3, zustand 5.1.0, oxlint 1.97.0, @formatjs/intl-localematcher 0.10.4, and others.
+
 ## [1.0.18] - 2026-12-17
 
 ### Security

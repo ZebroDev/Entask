@@ -79,7 +79,7 @@ export function matchLocale(
 }
 
 /**
- * 偽語系必須在匹配「之前」攔下：它不能進 supported（否則英文瀏覽器會命中它），
+ * 偽語系必須在匹配「之前」攔下：它不能進 supported（否則帶著 en-XA 的候選會命中它），
  * 但使用者明確指定時要放行。candidates[0] 即明確指定（見 detectCandidates）。
  *
  * 用「可能為 null 的常數」而非 `pseudoEnabled && candidates[0] === PSEUDO_LOCALE`：

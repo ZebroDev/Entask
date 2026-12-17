@@ -6,6 +6,12 @@ Entask 所有值得注意的變更都記錄在本檔。
 格式以 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 為基礎，
 且本專案遵循[語意化版本](https://semver.org/spec/v2.0.0.html)。
 
+## [1.0.19] - 2026-12-17
+
+### 變更
+
+- 更新 web 依賴（npm minor/patch 群組 27 包）：React 與 React DOM 19.3.1、Radix UI 元件、TanStack Query 5.108.7、axios 1.22.0、lucide-react 1.91.0、recharts 3.11.3、zustand 5.1.0、oxlint 1.97.0、@formatjs/intl-localematcher 0.10.4 等。
+
 ## [1.0.18] - 2026-12-17
 
 ### 安全性

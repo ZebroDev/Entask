@@ -61,12 +61,17 @@ describe("matchLocale：把瀏覽器的語系標籤對到我們支援的語系",
 
   // 這支不是在測 bug，是在釘住「為何 en-XA 必須與 SUPPORTED_LOCALES 分開」這個理由本身。
   //
-  // 候選必須用 en-GB 而不是 en-US：P-B2 加了之後，en-US 會精確命中 en 而看不出危險，
-  // 但 en-GB 在 en-XA 也在清單裡時會被最佳匹配挑到 en-XA——英國英文的使用者會直接看到偽語系。
-  // 這比 P-B1 寫的更嚴重：危險不只在「英文沒有被支援」時才存在。
-  it("若把 en-XA 混進支援清單，部分英文瀏覽器（en-GB）就會命中偽語系", () => {
-    expect(matchLocale(["en-GB"], [...SUPPORTED_LOCALES, PSEUDO_LOCALE])).toBe(PSEUDO_LOCALE);
-    // 同一個候選在正確的設定下必須落到 en
+  // 舊版（0.9.0）en-GB 在清單同時含 en 與 en-XA 時會被最佳匹配挑到 en-XA；0.10.4 起
+  // 這個候選會落到 en（見下一支）。但候選本身明確帶著 en-XA（已存的明確指定、或真的
+  // 回報 en-XA 的瀏覽器）時仍會精確命中偽語系——所以兩者在清單裡必須分開。
+  it("若把 en-XA 混進支援清單，明確的 en-XA 候選仍會命中偽語系", () => {
+    expect(matchLocale([PSEUDO_LOCALE], [...SUPPORTED_LOCALES, PSEUDO_LOCALE])).toBe(PSEUDO_LOCALE);
+    // 同一個候選在正確的設定下必須落到 en，不得落到偽語系
+    expect(matchLocale([PSEUDO_LOCALE], SUPPORTED_LOCALES)).toBe("en");
+  });
+
+  it("0.10.4 起 en-GB 在清單含 en 與 en-XA 時仍落到 en（不再被偽語系搶走）", () => {
+    expect(matchLocale(["en-GB"], [...SUPPORTED_LOCALES, PSEUDO_LOCALE])).toBe("en");
     expect(matchLocale(["en-GB"], SUPPORTED_LOCALES)).toBe("en");
   });
 });
